@@ -2,13 +2,13 @@
 
 Polska aplikacja PWA na Androida do śledzenia kalorii, makroskładników, WW/WBT oraz pomiarów glikemii.
 
-- **Backend:** Python 3.12+, FastAPI, Pydantic Settings, pytest (SQLAlchemy i Alembic w zależnościach)
+- **Backend:** Python 3.13, FastAPI, Pydantic Settings, pytest (SQLAlchemy i Alembic w zależnościach)
 - **Frontend:** React, TypeScript, Vite, Tailwind CSS, `vite-plugin-pwa`
 - **Produkcja (docelowo):** Debian, Docker, nginx z HTTPS, dostęp przez LAN/WireGuard
 
 ## Wymagania lokalne (Windows + PowerShell)
 
-- Python 3.12+
+- Python 3.13
 - Node.js 20+ oraz npm
 
 ## Konfiguracja środowiska
@@ -23,7 +23,7 @@ Copy-Item .env.example .env
 
 ```powershell
 cd backend
-py -3.13 -m venv .venv   # lub: py -3.12 -m venv .venv
+py -3.13 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
@@ -60,4 +60,6 @@ npm run build
 
 ## Zasady projektu
 
-Kluczowe reguły domenowe, bezpieczeństwa i architektury znajdują się w pliku [AGENTS.md](./AGENTS.md).
+- Reguły domenowe, bezpieczeństwa i architektury: [AGENTS.md](./AGENTS.md)
+- Zasady wizualne i tokeny motywu: [DESIGN.md](./DESIGN.md)
+- Wdrożenie (Docker, nginx, HTTPS, Android CA): [deploy/README.md](./deploy/README.md)

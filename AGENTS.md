@@ -11,3 +11,4 @@ Zasady obowiązujące przy rozwijaniu projektu:
 7. **Izolacja danych:** Każde dane użytkownika muszą być filtrowane po `user_id`.
 8. **Sekrety i prywatność:** Sekrety przechowujemy wyłącznie w `.env`; do AI nie wysyłamy loginu ani diagnoz.
 9. **Cele kaloryczne a zdrowie:** Profile z flagą zdrowotną nie dostają automatycznie wyliczonego celu kcal.
+10. **Spójność wizualna:** Projekt interfejsu musi być zgodny z zasadami zapisanymi w [DESIGN.md](./DESIGN.md).

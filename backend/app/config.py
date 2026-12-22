@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     setup_token: str = ""
     database_url: str = "sqlite:///./data/app.db"
     tz: str = "Europe/Warsaw"
+    static_dir: str = ""
 
 
 @lru_cache

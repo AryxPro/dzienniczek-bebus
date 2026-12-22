@@ -38,61 +38,84 @@ export default function App() {
   }, [])
 
   return (
-    <main className="min-h-dvh flex items-center justify-center px-4 py-8">
-      <section className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-200">
-        <header className="mb-6">
-          <p className="text-xs font-medium uppercase tracking-wide text-teal-700">
-            PWA · Android
-          </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
-            Dzienniczek Bebuś
-          </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Kalorie, makroskładniki, WW/WBT i pomiary glikemii.
-          </p>
-        </header>
-
-        <div
-          role="status"
-          aria-live="polite"
-          className="rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200"
+    <main
+      className="min-h-dvh flex flex-col justify-between px-5 py-8 max-w-md mx-auto"
+      style={{ backgroundColor: 'var(--color-bg)', color: 'var(--color-text)' }}
+    >
+      <header className="pt-2 pb-6 border-b" style={{ borderColor: 'var(--color-border)' }}>
+        <p
+          className="text-xs font-medium uppercase tracking-[0.08em]"
+          style={{ color: 'var(--color-text-muted)' }}
         >
-          <p className="text-xs font-medium text-slate-500">Stan backendu</p>
+          PWA · Android
+        </p>
+        <h1 className="mt-2 text-[28px] leading-tight font-semibold tracking-tight">
+          Dzienniczek Bebuś
+        </h1>
+        <p className="mt-2 text-sm leading-relaxed" style={{ color: 'var(--color-text-muted)' }}>
+          Kalorie, makroskładniki, WW/WBT i pomiary glikemii.
+        </p>
+      </header>
 
-          {health.kind === 'loading' && (
-            <p className="mt-2 flex items-center gap-2 text-base font-semibold text-slate-700">
-              <span className="inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-amber-400" />
-              Sprawdzanie połączenia…
-            </p>
-          )}
+      <section
+        role="status"
+        aria-live="polite"
+        className="my-8 py-5 px-4 border-y"
+        style={{
+          backgroundColor: 'var(--color-surface)',
+          borderColor: 'var(--color-border)',
+        }}
+      >
+        <p
+          className="text-xs font-medium uppercase tracking-[0.06em]"
+          style={{ color: 'var(--color-text-muted)' }}
+        >
+          Stan połączenia z API
+        </p>
 
-          {health.kind === 'ok' && (
-            <p className="mt-2 flex items-center gap-2 text-base font-semibold text-emerald-700">
-              <span className="inline-block h-2.5 w-2.5 rounded-full bg-emerald-500" />
+        {health.kind === 'loading' && (
+          <p className="mt-3 text-lg font-medium" style={{ color: 'var(--color-text-muted)' }}>
+            Sprawdzanie połączenia…
+          </p>
+        )}
+
+        {health.kind === 'ok' && (
+          <div className="mt-3">
+            <p className="text-xl font-semibold" style={{ color: 'var(--color-text)' }}>
               Backend działa
             </p>
-          )}
+            <p className="mt-1 text-sm tabular-nums" style={{ color: 'var(--color-text-muted)' }}>
+              Odpowiedź z /api/health: ok
+            </p>
+          </div>
+        )}
 
-          {health.kind === 'error' && (
-            <div className="mt-2">
-              <p className="flex items-center gap-2 text-base font-semibold text-rose-700">
-                <span className="inline-block h-2.5 w-2.5 rounded-full bg-rose-500" />
-                Brak połączenia
-              </p>
-              <p className="mt-1 text-xs text-slate-600">{health.message}</p>
-            </div>
-          )}
-        </div>
+        {health.kind === 'error' && (
+          <div className="mt-3">
+            <p className="text-xl font-semibold" style={{ color: 'var(--color-low)' }}>
+              Brak połączenia
+            </p>
+            <p className="mt-1 text-sm tabular-nums" style={{ color: 'var(--color-text-muted)' }}>
+              {health.message}
+            </p>
+          </div>
+        )}
+      </section>
 
+      <footer className="pb-2">
         <button
           type="button"
           onClick={() => void checkHealth()}
-          className="mt-5 w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-800 active:scale-[0.99] disabled:opacity-60"
           disabled={health.kind === 'loading'}
+          className="w-full min-h-12 px-5 rounded-lg text-[15px] font-medium disabled:opacity-50"
+          style={{
+            backgroundColor: 'var(--color-action-bg)',
+            color: 'var(--color-action-text)',
+          }}
         >
           Sprawdź ponownie
         </button>
-      </section>
+      </footer>
     </main>
   )
 }
