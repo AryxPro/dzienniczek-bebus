@@ -12,3 +12,4 @@ Zasady obowiązujące przy rozwijaniu projektu:
 8. **Sekrety i prywatność:** Sekrety przechowujemy wyłącznie w `.env`; do AI nie wysyłamy loginu ani diagnoz.
 9. **Cele kaloryczne a zdrowie:** Profile z flagą zdrowotną nie dostają automatycznie wyliczonego celu kcal.
 10. **Spójność wizualna:** Projekt interfejsu musi być zgodny z zasadami zapisanymi w [DESIGN.md](./DESIGN.md).
+11. **Workflow git:** Po każdym zadaniu, gdy testy i build przechodzą, zrób commit i `git push` na `main`. Nigdy nie używaj `push --force` i nie commituj `.env`.
