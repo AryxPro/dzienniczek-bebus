@@ -54,6 +54,11 @@ def test_alembic_upgrade_and_downgrade_are_reversible(temp_db_url: str) -> None:
         assert "ix_users_username" in indexes
         assert bool(indexes["ix_users_username"]["unique"]) is True
         assert "ix_users_is_active" in indexes
+
+        meal_columns = {
+            col["name"] for col in inspector.get_columns("meals")
+        }
+        assert "meal_time" in meal_columns
     finally:
         engine.dispose()
 

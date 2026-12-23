@@ -76,6 +76,7 @@ class MealInput(BaseModel):
     name: str = Field(default="Posiłek", min_length=1, max_length=120)
     kind: MealKind
     meal_date: date
+    meal_time: str = Field(default="12:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     ingredients: list[IngredientInput] = Field(min_length=1, max_length=100)
 
     @field_validator("name")
@@ -131,6 +132,7 @@ class MealResponse(BaseModel):
     name: str
     kind: MealKind
     meal_date: date
+    meal_time: str
     created_at: datetime
     ingredients: list[IngredientResponse]
     totals: NutritionTotals
@@ -140,6 +142,11 @@ class DayResponse(BaseModel):
     date: date
     meals: list[MealResponse]
     totals: NutritionTotals
+
+
+class MonthEntriesResponse(BaseModel):
+    month: str
+    dates: list[date]
 
 
 class CalculationIngredientInput(BaseModel):
@@ -238,6 +245,7 @@ def _meal_response(meal: Meal) -> MealResponse:
         name=meal.name,
         kind=MealKind(meal.kind),
         meal_date=meal.meal_date,
+        meal_time=meal.meal_time,
         created_at=meal.created_at,
         ingredients=ingredient_responses,
         totals=NutritionTotals(**totals),
@@ -269,6 +277,7 @@ def _make_meal(payload: MealInput, user_id: int) -> Meal:
     return Meal(
         user_id=user_id,
         meal_date=payload.meal_date,
+        meal_time=payload.meal_time,
         name=payload.name.strip(),
         kind=payload.kind.value,
         ingredients=[
@@ -316,6 +325,33 @@ def list_meals(
     return DayResponse(
         date=selected_date, meals=meal_responses, totals=NutritionTotals(**totals)
     )
+
+
+@router.get("/dates", response_model=MonthEntriesResponse)
+def list_entry_dates(
+    month: str = Query(pattern=r"^\d{4}-\d{2}$"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MonthEntriesResponse:
+    year, month_number = (int(part) for part in month.split("-"))
+    if month_number < 1 or month_number > 12:
+        raise HTTPException(status_code=422, detail="Nieprawidłowy miesiąc.")
+    first = date(year, month_number, 1)
+    if month_number == 12:
+        next_month = date(year + 1, 1, 1)
+    else:
+        next_month = date(year, month_number + 1, 1)
+    rows = db.scalars(
+        select(Meal.meal_date)
+        .where(
+            Meal.user_id == current_user.id,
+            Meal.meal_date >= first,
+            Meal.meal_date < next_month,
+        )
+        .distinct()
+        .order_by(Meal.meal_date)
+    ).all()
+    return MonthEntriesResponse(month=month, dates=list(rows))
 
 
 @router.post("/calculate", response_model=CalculationResponse)
@@ -375,6 +411,7 @@ def update_meal(
 ) -> MealResponse:
     meal = _get_owned_meal(db, meal_id, current_user.id)
     meal.meal_date = payload.meal_date
+    meal.meal_time = payload.meal_time
     meal.name = payload.name.strip()
     meal.kind = payload.kind.value
     meal.ingredients = [

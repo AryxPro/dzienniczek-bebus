@@ -56,3 +56,11 @@ Motyw automatycznie dostosowuje się do preferencji systemu (`prefers-color-sche
 - Brak emoji używanych jako ikony interfejsu.
 - Brak siatek identycznych zaokrąglonych kart.
 - Brak ozdobnych animacji (np. pulsowania, odbijania, płynnych przejść dekoracyjnych).
+
+## 6. Układ mobilny
+
+- Główny ekran może mieć tylko dolny pasek: „Dziś”, duży centralny przycisk „+” i „Kalendarz”.
+- Ekran dodawania ma być zwięzły i przewidywalny na telefonach 360×800. Jedno główne pole tekstowe opisuje posiłek; zdjęcia i etykiety są dwoma krótkimi akcjami z miniaturami.
+- Datę, godzinę i rodzaj posiłku pokazujemy jako klikalne chipy. Chip ma co najmniej 48 px wysokości i nadpisuje dane wywnioskowane przez AI.
+- Dzień pokazujemy jako dużą liczbę kalorii, czytelne B/T/W oraz mniejsze WW/WBT. Posiłki ustawiamy na osi czasu z widoczną godziną.
+- Kalendarz miesięczny ma tydzień zaczynający się od poniedziałku i polskie nazwy miesięcy. Dni z wpisami mają pojedynczą kropkę.

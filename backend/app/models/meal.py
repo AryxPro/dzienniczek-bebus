@@ -30,6 +30,9 @@ class Meal(Base):
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     meal_date: Mapped[date] = mapped_column(Date, nullable=False)
+    meal_time: Mapped[str] = mapped_column(
+        String(5), nullable=False, default="12:00", server_default=text("'12:00'")
+    )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     created_at: Mapped[datetime] = mapped_column(

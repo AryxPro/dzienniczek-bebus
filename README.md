@@ -77,8 +77,12 @@ Wartości odżywcze składnika są liczone po stronie backendu jako wartość na
 - `POST /api/meals`, `PUT /api/meals/{id}`, `DELETE /api/meals/{id}` — operacje wymagające zalogowania i CSRF.
 - `POST /api/meals/recognize` — propozycja składników z opisu i/lub zdjęć; wymaga logowania i CSRF, nie zapisuje posiłku;
 - `POST /api/meals/calculate` — deterministyczne przeliczenie wartości w podglądzie.
+- Migracja `0005_add_meal_time` dodaje obowiązkową godzinę posiłku `meal_time` (format `HH:MM`);
+  istniejącym wpisom przypisywana jest godzina `12:00`.
 
 Rozpoznawanie używa `GROQ_API_KEY` i `GROQ_VISION_MODEL` z `.env`. Zdjęcia są zmniejszane, obracane zgodnie z orientacją i zapisywane bez EXIF przed wysłaniem; nie są przechowywane w bazie ani na dysku. Opis i zdjęcia trafiają do Groq dopiero po ręcznym wybraniu „Rozpoznaj posiłek”. Wymagane jest potwierdzenie, że zdjęcia nie zawierają danych medycznych ani osobowych. Opisy zawierające wykryte dane medyczne są odrzucane przed wysłaniem.
+
+Do rozpoznawania trafia też aktualny czas `Europe/Warsaw`; model odczytuje z opisu datę, godzinę, rodzaj i gramaturę. Backend waliduje wynik i ręcznie zmienione pola czipu mają pierwszeństwo. Jeśli opis nie zawiera czasu, używana jest bieżąca godzina.
 
 Propozycja AI jest wyłącznie podglądem. Użytkownik może poprawić składniki, gramaturę i wartości na 100 g, a zapis następuje dopiero po zatwierdzeniu. Jawnie podana masa jest zachowywana; przy masie całej wieloskładnikowej porcji proporcje składników są oznaczone jako szacowane. Wartości etykiety są konwertowane na 100 g tylko wtedy, gdy znana jest podstawa i masa/gęstość; w przeciwnym razie wymagają ręcznego uzupełnienia.
 

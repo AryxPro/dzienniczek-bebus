@@ -402,3 +402,14 @@ def test_groq_client_sends_sanitized_images_and_parses_json(monkeypatch) -> None
         for block in user_content
         if block["type"] == "text"
     )
+
+
+def test_meal_time_and_kind_parsing() -> None:
+    from datetime import date
+
+    assert recognition_api._parse_meal_time("19:30", "14:20") == "19:30"
+    assert recognition_api._parse_meal_time("25:99", "14:20") == "14:20"
+    assert recognition_api._parse_meal_date("2026-12-22", date(2026, 12, 23)) == date(2026, 12, 22)
+    assert recognition_api._parse_meal_date("invalid", date(2026, 12, 23)) == date(2026, 12, 23)
+    assert recognition_api._kind_from_time("08:30") == "sniadanie"
+    assert recognition_api._kind_from_time("19:30") == "kolacja"

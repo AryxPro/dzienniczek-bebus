@@ -50,6 +50,9 @@ class AIProposal(BaseModel):
     )
     label_readable: bool | None = None
     label_warning: str | None = Field(default=None, max_length=500)
+    meal_date: str | None = None
+    meal_time: str | None = None
+    meal_kind: Literal["sniadanie", "drugie_sniadanie", "obiad", "podwieczorek", "kolacja", "przekaska"] | None = None
 
 
 class GroqRecognitionError(Exception):
@@ -79,6 +82,7 @@ def _user_prompt(
     user_weight_g: Decimal | None,
     photo_shows_partial: bool,
     has_label_images: bool,
+    current_time: str = "",
 ) -> str:
     weight_instructions = (
         f"Użytkownik podał dokładną masę {user_weight_g} g. Zachowaj ją dokładnie. "
@@ -115,11 +119,18 @@ def _user_prompt(
 Rozpoznaj wszystkie opisane i widoczne składniki posiłku.
 
 Opis użytkownika: {description or "(brak opisu tekstowego)"}
+Aktualny czas Europe/Warsaw: {current_time or "ustal z bieżącą datą i godziną serwera"}
 {weight_instructions}
 {partial_instructions}
 {label_instructions}
 
 Zasady:
+- Jeżeli opis zawiera datę lub godzinę, zinterpretuuj ją względem aktualnego czasu
+  Europe/Warsaw. Nie zmieniaj daty ani godziny, gdy użytkownik ich nie podał.
+- Zwróć meal_date jako ISO YYYY-MM-DD, meal_time jako HH:MM, a meal_kind jako
+  sniadanie/drugie_sniadanie/obiad/podwieczorek/kolacja/przekaska.
+- Bez informacji o czasie użyj aktualnego czasu, bez dodatkowych założeń rodzaju
+  posiłku; rodzaj dobierz z godziny tylko wtedy, gdy nie wynika wprost z tekstu.
 - Nie dopisuj składników, których nie da się uzasadnić opisem lub zdjęciami.
 - Przy kilku składnikach zwróć osobny element dla każdego.
 - Dla wartości szacowanych użyj nutrition_basis='per_100g'.
@@ -133,6 +144,9 @@ Zasady:
 Wymagany kształt JSON:
 {{
   "meal_name": "krótka nazwa posiłku",
+  "meal_date": null,
+  "meal_time": null,
+  "meal_kind": null,
   "ingredients": [{{
     "name": "nazwa składnika",
     "grams": 100,
@@ -163,6 +177,7 @@ def recognize_with_groq(
     images: list[tuple[IMAGE_PURPOSES, bytes]],
     user_weight_g: Decimal | None,
     photo_shows_partial: bool,
+    current_time: str = "",
 ) -> AIProposal:
     if not settings.groq_api_key.strip():
         raise GroqRecognitionUnavailable(
@@ -177,6 +192,7 @@ def recognize_with_groq(
                 user_weight_g=user_weight_g,
                 photo_shows_partial=photo_shows_partial,
                 has_label_images=any(purpose == "label" for purpose, _ in images),
+                current_time=current_time,
             ),
         }
     ]

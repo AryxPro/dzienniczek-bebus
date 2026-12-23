@@ -1,7 +1,9 @@
+from datetime import date, datetime
 from decimal import Decimal
 import re
 from typing import Literal
 import unicodedata
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from pydantic import BaseModel, field_serializer
@@ -100,9 +102,50 @@ class RecognitionIngredient(BaseModel):
 
 class RecognitionResponse(BaseModel):
     meal_name: str
+    meal_date: date
+    meal_time: str
+    meal_kind: Literal["sniadanie", "drugie_sniadanie", "obiad", "podwieczorek", "kolacja", "przekaska"]
     ingredients: list[RecognitionIngredient]
     label_warning: str | None
     portion_weight_warning: str | None
+
+
+MEAL_KINDS = (
+    "sniadanie",
+    "drugie_sniadanie",
+    "obiad",
+    "podwieczorek",
+    "kolacja",
+    "przekaska",
+)
+
+
+def _kind_from_time(meal_time: str) -> str:
+    hour = int(meal_time[:2])
+    if hour < 11:
+        return "sniadanie"
+    if hour < 14:
+        return "obiad"
+    if hour < 17:
+        return "podwieczorek"
+    if hour < 20:
+        return "kolacja"
+    return "kolacja"
+
+
+def _parse_meal_time(value: str | None, fallback: str) -> str:
+    if value and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
+        return value
+    return fallback
+
+
+def _parse_meal_date(value: str | None, fallback: date) -> date:
+    if not value:
+        return fallback
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return fallback
 
 
 def _normalized_words(value: str) -> set[str]:
@@ -322,6 +365,10 @@ def recognize_meal(
     user_weight_g: Decimal | None = Form(default=None),
     photo_shows_partial: bool = Form(default=False),
     privacy_confirmed: bool = Form(default=False),
+    current_time: str = Form(default=""),
+    manual_meal_date: str | None = Form(default=None),
+    manual_meal_time: str | None = Form(default=None),
+    manual_meal_kind: str | None = Form(default=None),
     meal_images: list[UploadFile] = File(default=[]),
     label_images: list[UploadFile] = File(default=[]),
     _session_row: UserSession = Depends(require_csrf),
@@ -389,9 +436,14 @@ def recognize_meal(
         ) from exc
 
     try:
+        groq_description = cleaned_description
+        if current_time:
+            groq_description = (
+                f"{cleaned_description}\nAktualny czas Europe/Warsaw: {current_time}"
+            )
         proposal = recognize_with_groq(
             settings,
-            cleaned_description,
+            groq_description,
             sanitized_images,
             user_weight_g,
             photo_shows_partial,
@@ -523,8 +575,47 @@ def recognize_meal(
             "Etykieta jest nieczytelna. Dodaj wyraźniejsze zdjęcie lub uzupełnij wartości ręcznie."
         )
 
+    try:
+        now = datetime.now(ZoneInfo("Europe/Warsaw"))
+        if current_time:
+            parsed_current = datetime.fromisoformat(current_time)
+            if parsed_current.tzinfo is None:
+                parsed_current = parsed_current.replace(tzinfo=ZoneInfo("Europe/Warsaw"))
+            now = parsed_current.astimezone(ZoneInfo("Europe/Warsaw"))
+    except (ValueError, TypeError):
+        now = datetime.now(ZoneInfo("Europe/Warsaw"))
+
+    if manual_meal_date:
+        try:
+            resolved_date = date.fromisoformat(manual_meal_date)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Nieprawidłowa data posiłku.") from exc
+    else:
+        resolved_date = _parse_meal_date(proposal.meal_date, now.date())
+
+    if manual_meal_time and not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", manual_meal_time):
+        raise HTTPException(status_code=422, detail="Nieprawidłowa godzina posiłku.")
+    resolved_time = _parse_meal_time(
+        manual_meal_time or proposal.meal_time,
+        now.strftime("%H:%M"),
+    )
+
+    if manual_meal_kind:
+        if manual_meal_kind not in MEAL_KINDS:
+            raise HTTPException(status_code=422, detail="Nieprawidłowy rodzaj posiłku.")
+        resolved_kind = manual_meal_kind
+    elif proposal.meal_kind:
+        resolved_kind = proposal.meal_kind
+    else:
+        resolved_kind = _kind_from_time(resolved_time)
+    if resolved_kind not in MEAL_KINDS:
+        resolved_kind = _kind_from_time(resolved_time)
+
     return RecognitionResponse(
         meal_name=proposal.meal_name.strip() or "Posiłek",
+        meal_date=resolved_date,
+        meal_time=resolved_time,
+        meal_kind=resolved_kind,
         ingredients=preview_items,
         label_warning=label_warning,
         portion_weight_warning=portion_weight_warning,

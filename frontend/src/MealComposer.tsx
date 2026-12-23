@@ -53,6 +53,9 @@ interface ReviewIngredient {
 
 interface RecognitionResponse {
   meal_name: string
+  meal_date: string
+  meal_time: string
+  meal_kind: MealKind
   ingredients: ReviewIngredient[]
   label_warning: string | null
   portion_weight_warning: string | null
@@ -196,12 +199,23 @@ function isNumericInput(value: string, positive: boolean): boolean {
 }
 
 export default function MealComposer({ selectedDate, onCancel, onSaved }: Props) {
-  const [step, setStep] = useState<'describe' | 'review'>('describe')
+  const [step, setStep] = useState<'describe' | 'manual' | 'review'>('describe')
   const [mealName, setMealName] = useState('')
   const [kind, setKind] = useState<MealKind>('sniadanie')
   const [mealDate, setMealDate] = useState(selectedDate)
+  const [mealTime, setMealTime] = useState(() => {
+    const now = new Date()
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Warsaw',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now)
+    const hour = parts.find((part) => part.type === 'hour')?.value ?? '12'
+    const minute = parts.find((part) => part.type === 'minute')?.value ?? '00'
+    return `${hour}:${minute}`
+  })
   const [description, setDescription] = useState('')
-  const [userWeight, setUserWeight] = useState('')
   const [partialPhoto, setPartialPhoto] = useState(false)
   const [privacyConfirmed, setPrivacyConfirmed] = useState(false)
   const [mealPhotos, setMealPhotos] = useState<PhotoDraft[]>([])
@@ -219,6 +233,9 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
   const [calculationError, setCalculationError] = useState<string | null>(null)
   const nextPhotoId = useRef(0)
   const previewUrls = useRef(new Set<string>())
+  const [manualDate, setManualDate] = useState(false)
+  const [manualTime, setManualTime] = useState(false)
+  const [manualKind, setManualKind] = useState(false)
 
   useEffect(
     () => () => {
@@ -280,7 +297,19 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
       body.append('description', description)
       body.append('photo_shows_partial', String(partialPhoto))
       body.append('privacy_confirmed', String(privacyConfirmed))
-      if (userWeight.trim()) body.append('user_weight_g', userWeight.trim())
+      const now = new Intl.DateTimeFormat('sv-SE', {
+        timeZone: 'Europe/Warsaw',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(new Date()).replace(' ', 'T')
+      body.append('current_time', now)
+      if (manualDate) body.append('manual_meal_date', mealDate)
+      if (manualTime) body.append('manual_meal_time', mealTime)
+      if (manualKind) body.append('manual_meal_kind', kind)
       for (const photo of mealPhotos) body.append('meal_images', photo.file)
       for (const photo of labelPhotos) body.append('label_images', photo.file)
 
@@ -292,6 +321,9 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
       if (!response.ok) throw new Error(await readError(response))
       const proposal = (await response.json()) as RecognitionResponse
       setMealName((current) => current.trim() || proposal.meal_name)
+      setMealDate(proposal.meal_date)
+      setMealTime(proposal.meal_time)
+      setKind(proposal.meal_kind)
       setIngredients(proposal.ingredients.map((ingredient) => ({ ...ingredient })))
       setLabelWarning(proposal.label_warning)
       setPortionWeightWarning(proposal.portion_weight_warning)
@@ -404,9 +436,10 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
           'X-CSRF-Token': getCookie('bebus_csrf') ?? '',
         },
         body: JSON.stringify({
-          name: mealName.trim() || 'Posiłek',
+          name: description.trim() || mealName.trim() || 'Posiłek',
           kind,
           meal_date: mealDate,
+          meal_time: mealTime,
           ingredients: ingredients.map((ingredient) => ({
             name: ingredient.name.trim(),
             grams: ingredient.grams,
@@ -453,69 +486,43 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
 
       {step === 'describe' ? (
         <form className="composer-form" onSubmit={(event) => void recognize(event)}>
-          <label className="field">
-            <span>Nazwa posiłku <span className="muted">(opcjonalnie)</span></span>
-            <input
-              maxLength={120}
-              value={mealName}
-              onChange={(event) => setMealName(event.target.value)}
-              placeholder="np. Śniadanie"
+          <label className="field meal-description-field">
+            <span>Co jadłeś?</span>
+            <textarea
+              maxLength={1500}
+              rows={3}
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              placeholder="np. wczoraj o 19 dwie kanapki z serem"
             />
           </label>
-          <div className="form-row">
-            <label className="field">
-              <span>Rodzaj</span>
-              <select value={kind} onChange={(event) => setKind(event.target.value as MealKind)}>
-                {MEAL_KINDS.map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
-              </select>
+          <div className="meal-chips">
+            <label className="chip">
+              <span>{mealDate === selectedDate ? 'Dziś' : mealDate} {mealTime}</span>
+              <input type="datetime-local" value={`${mealDate}T${mealTime}`} onChange={(event) => {
+                if (!event.target.value) return
+                const [date, time] = event.target.value.split('T')
+                setMealDate(date)
+                setMealTime(time.slice(0, 5))
+                setManualDate(true)
+                setManualTime(true)
+              }} />
             </label>
-            <label className="field">
-              <span>Data</span>
-              <input
-                type="date"
-                required
-                value={mealDate}
-                onChange={(event) => setMealDate(event.target.value)}
-              />
+            <label className="chip">
+              <span>{MEAL_KINDS.find(([value]) => value === kind)?.[1]}</span>
+              <select value={kind} onChange={(event) => {
+                setKind(event.target.value as MealKind)
+                setManualKind(true)
+              }}>
+                {MEAL_KINDS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
             </label>
           </div>
 
-          <label className="field">
-            <span>Co jesz? Opisz posiłek lub produkt…</span>
-            <textarea
-              maxLength={1500}
-              rows={4}
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-              placeholder="np. kanapka z jajkiem i pomidorem albo jogurt naturalny"
-            />
-            <small className="muted">
-              Możesz wpisać sam produkt, dodać zdjęcie albo połączyć opis ze zdjęciami.
-            </small>
-          </label>
-
-          <label className="field">
-            <span>Masa produktu lub całej porcji (g) <span className="muted">(opcjonalnie)</span></span>
-            <input
-              type="number"
-              inputMode="decimal"
-              min="0.00000001"
-              step="any"
-              value={userWeight}
-              onChange={(event) => setUserWeight(event.target.value)}
-              placeholder="np. 180"
-            />
-            <small className="muted">
-              Podana masa nie zostanie zmieniona przez AI. Przy kilku składnikach AI rozdzieli ją proporcjonalnie.
-            </small>
-          </label>
-
-          <fieldset className="photo-group">
-            <legend>Zdjęcia posiłku lub produktu</legend>
-            <label className="button button-secondary photo-picker">
-              Dodaj zdjęcie posiłku
+          <div className="photo-actions">
+            <label className="photo-action">
+              <span className="photo-icon" aria-hidden="true">□</span>
+              <span>Zdjęcie posiłku</span>
               <input
                 type="file"
                 accept="image/*"
@@ -525,13 +532,9 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
                 onChange={(event) => void addPhotos(event, 'meal')}
               />
             </label>
-            <PhotoList photos={mealPhotos} onRemove={(photo) => removePhoto(photo, 'meal')} />
-          </fieldset>
-
-          <fieldset className="photo-group">
-            <legend>Zdjęcia etykiety produktu</legend>
-            <label className="button button-secondary photo-picker">
-              Dodaj zdjęcie etykiety
+            <label className="photo-action">
+              <span className="photo-icon" aria-hidden="true">≡</span>
+              <span>Zdjęcie etykiety</span>
               <input
                 type="file"
                 accept="image/*"
@@ -541,11 +544,11 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
                 onChange={(event) => void addPhotos(event, 'label')}
               />
             </label>
-            <PhotoList photos={labelPhotos} onRemove={(photo) => removePhoto(photo, 'label')} />
-            <small className="muted">
-              Do 3 zdjęć łącznie. Etykietę dodaj osobno, jeśli masz też zdjęcie posiłku.
-            </small>
-          </fieldset>
+          </div>
+          <PhotoList photos={[...mealPhotos, ...labelPhotos]} onRemove={(photo) => {
+            if (mealPhotos.includes(photo)) removePhoto(photo, 'meal')
+            else removePhoto(photo, 'label')
+          }} />
 
           {mealPhotos.length > 0 && (
             <label className="checkbox-field">
@@ -585,35 +588,104 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
           >
             {submitting ? 'Rozpoznawanie…' : 'Rozpoznaj posiłek'}
           </button>
+          <button
+            type="button"
+            className="button button-secondary"
+            onClick={() => {
+              setIngredients((current) => current.length ? current : [emptyIngredient()])
+              setStep('manual')
+            }}
+          >
+            Dodaj ręcznie
+          </button>
+        </form>
+      ) : step === 'manual' ? (
+        <form className="composer-form manual-form" onSubmit={(event) => void saveMeal(event)}>
+          <label className="field meal-description-field">
+            <span>Co jadłeś?</span>
+            <textarea
+              required
+              maxLength={120}
+              rows={2}
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              placeholder="np. Owsianka z owocami"
+            />
+          </label>
+          <div className="meal-chips">
+            <label className="chip">
+              <span>{mealDate} {mealTime}</span>
+              <input type="datetime-local" value={`${mealDate}T${mealTime}`} onChange={(event) => {
+                if (!event.target.value) return
+                const [date, time] = event.target.value.split('T')
+                setMealDate(date)
+                setMealTime(time.slice(0, 5))
+              }} />
+            </label>
+            <label className="chip">
+              <span>{MEAL_KINDS.find(([value]) => value === kind)?.[1]}</span>
+              <select value={kind} onChange={(event) => setKind(event.target.value as MealKind)}>
+                {MEAL_KINDS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          </div>
+          {ingredients.map((ingredient, index) => (
+            <fieldset className="review-ingredient" key={index}>
+              <legend>Składnik {index + 1}</legend>
+              <label className="field">
+                <span>Produkt</span>
+                <input required value={ingredient.name} onChange={(event) => updateIngredient(index, 'name', event.target.value)} />
+              </label>
+              <div className="form-row">
+                <label className="field">
+                  <span>Masa (g)</span>
+                  <input required type="number" min="0.00000001" step="any" value={ingredient.grams} onChange={(event) => updateIngredient(index, 'grams', event.target.value)} />
+                </label>
+                <label className="field">
+                  <span>Kcal / 100 g</span>
+                  <input required type="number" min="0" step="any" value={ingredient.calories_per_100g} onChange={(event) => updateIngredient(index, 'calories_per_100g', event.target.value)} />
+                </label>
+              </div>
+              <div className="nutrition-inputs">
+                {([
+                  ['protein_per_100g', 'Białko'],
+                  ['fat_per_100g', 'Tłuszcze'],
+                  ['carbohydrates_per_100g', 'Węglowodany'],
+                ] as const).map(([key, label]) => (
+                  <label className="field" key={key}>
+                    <span>{label} / 100 g</span>
+                    <input required type="number" min="0" step="any" value={ingredient[key]} onChange={(event) => updateIngredient(index, key, event.target.value)} />
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ))}
+          <button type="button" className="button button-secondary" onClick={() => setIngredients((current) => [...current, emptyIngredient()])}>
+            + Dodaj składnik
+          </button>
+          {error && <p role="alert" className="error-message">{error}</p>}
+          <button type="submit" className="button button-primary" disabled={!complete || submitting}>
+            Zapisz posiłek
+          </button>
         </form>
       ) : (
         <form className="composer-form review-form" onSubmit={(event) => void saveMeal(event)}>
           <p className="eyebrow">Sprawdź propozycję. Nic nie zapisze się bez zatwierdzenia.</p>
-          <label className="field">
-            <span>Nazwa posiłku <span className="muted">(opcjonalnie)</span></span>
-            <input
-              maxLength={120}
-              value={mealName}
-              onChange={(event) => setMealName(event.target.value)}
-            />
-          </label>
-          <div className="form-row">
-            <label className="field">
-              <span>Rodzaj</span>
-              <select value={kind} onChange={(event) => setKind(event.target.value as MealKind)}>
-                {MEAL_KINDS.map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
-              </select>
+          <div className="meal-chips">
+            <label className="chip">
+              <span>{mealDate} {mealTime}</span>
+              <input type="datetime-local" value={`${mealDate}T${mealTime}`} onChange={(event) => {
+                if (!event.target.value) return
+                const [date, time] = event.target.value.split('T')
+                setMealDate(date)
+                setMealTime(time.slice(0, 5))
+              }} />
             </label>
-            <label className="field">
-              <span>Data</span>
-              <input
-                type="date"
-                required
-                value={mealDate}
-                onChange={(event) => setMealDate(event.target.value)}
-              />
+            <label className="chip">
+              <span>{MEAL_KINDS.find(([value]) => value === kind)?.[1]}</span>
+              <select value={kind} onChange={(event) => setKind(event.target.value as MealKind)}>
+                {MEAL_KINDS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
             </label>
           </div>
 

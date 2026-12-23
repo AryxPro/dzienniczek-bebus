@@ -54,6 +54,7 @@ interface Meal {
   name: string
   kind: (typeof MEAL_KINDS)[number][0]
   meal_date: string
+  meal_time: string
   ingredients: Ingredient[]
   totals: Nutrition
 }
@@ -86,6 +87,7 @@ interface MealDraft {
   name: string
   kind: Meal['kind']
   meal_date: string
+  meal_time: string
   ingredients: IngredientDraft[]
 }
 
@@ -111,12 +113,6 @@ function localDate(date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
-function shiftDate(date: string, days: number): string {
-  const [year, month, day] = date.split('-').map(Number)
-  const shifted = new Date(Date.UTC(year, month - 1, day + days))
-  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`
-}
-
 function formatDate(date: string): string {
   return new Intl.DateTimeFormat('pl-PL', {
     weekday: 'long',
@@ -134,19 +130,6 @@ function formatValue(value: string | number, maximumFractionDigits = 1): string 
 
 function mealKindLabel(kind: Meal['kind']): string {
   return MEAL_KINDS.find(([value]) => value === kind)?.[1] ?? kind
-}
-
-function nutritionSourceLabel(source: Ingredient['nutrition_source']): string {
-  if (source === 'label') return 'Etykieta'
-  if (source === 'product_data') return 'Dane produktu'
-  if (source === 'ai_estimate') return 'Szacunek AI'
-  return 'Wpisane przez Ciebie'
-}
-
-function massSourceLabel(source: Ingredient['mass_source']): string {
-  if (source === 'user_portion_split') return 'Masa porcji / podział oszacowany'
-  if (source === 'ai_estimate') return 'Masa oszacowana przez AI'
-  return 'Masa podana przez Ciebie'
 }
 
 async function readError(response: Response): Promise<string> {
@@ -170,6 +153,9 @@ export default function App() {
   const [form, setForm] = useState<MealDraft | null>(null)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [composerOpen, setComposerOpen] = useState(false)
+  const [activeTab, setActiveTab] = useState<'today' | 'calendar'>('today')
+  const [calendarMonth, setCalendarMonth] = useState(localDate().slice(0, 7))
+  const [entryDates, setEntryDates] = useState<string[]>([])
 
   const loadSession = async () => {
     setView({ kind: 'loading' })
@@ -220,6 +206,22 @@ export default function App() {
       else void loadDay(selectedDate)
     }
   }, [view.kind, selectedDate, day === null, loadDay])
+
+  useEffect(() => {
+    if (view.kind !== 'authenticated' || activeTab !== 'calendar') return
+    void (async () => {
+      try {
+        const response = await fetch(`/api/meals/dates?month=${encodeURIComponent(calendarMonth)}`, {
+          cache: 'no-store',
+        })
+        if (!response.ok) throw new Error(await readError(response))
+        const data = (await response.json()) as { dates: string[] }
+        setEntryDates(data.dates)
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Nie udało się pobrać kalendarza.')
+      }
+    })()
+  }, [view.kind, activeTab, calendarMonth])
 
   const handleLogin = async (event: FormEvent) => {
     event.preventDefault()
@@ -304,6 +306,7 @@ export default function App() {
       name: meal.name,
       kind: meal.kind,
       meal_date: meal.meal_date,
+      meal_time: meal.meal_time,
       ingredients: meal.ingredients.map((ingredient) => ({
         name: ingredient.name,
         grams: ingredient.grams,
@@ -364,7 +367,7 @@ export default function App() {
     view.kind === 'setup'
       ? 'Konfiguracja administratora'
       : view.kind === 'authenticated'
-        ? selectedDate === localDate() ? 'Dzisiaj' : 'Historia'
+        ? activeTab === 'calendar' ? 'Kalendarz' : selectedDate === localDate() ? 'Dzisiaj' : 'Dzień'
         : 'Logowanie'
   const pageTitle = form
     ? editingId === null ? 'Nowy posiłek' : 'Edytuj posiłek'
@@ -434,6 +437,15 @@ export default function App() {
                   required
                   value={form.meal_date}
                   onChange={(event) => setForm({ ...form, meal_date: event.target.value })}
+                />
+              </label>
+              <label className="field">
+                <span>Godzina</span>
+                <input
+                  type="time"
+                  required
+                  value={form.meal_time}
+                  onChange={(event) => setForm({ ...form, meal_time: event.target.value })}
                 />
               </label>
             </div>
@@ -518,102 +530,79 @@ export default function App() {
           </form>
         )}
 
-        {view.kind === 'authenticated' && !form && (
+        {view.kind === 'authenticated' && !form && !composerOpen && activeTab === 'today' && (
           <>
-            <section className="day-heading">
-              <button
-                className="button button-quiet date-nav"
-                aria-label="Poprzedni dzień"
-                onClick={() => setSelectedDate(shiftDate(selectedDate, -1))}
-              >
-                ‹
-              </button>
-              <div>
-                <p className="eyebrow">{selectedDate === localDate() ? 'Dzisiaj' : 'Historia'}</p>
-                <h2>{formatDate(selectedDate)}</h2>
-              </div>
-              <button
-                className="button button-quiet date-nav"
-                aria-label="Następny dzień"
-                onClick={() => setSelectedDate(shiftDate(selectedDate, 1))}
-                disabled={selectedDate >= localDate()}
-              >
-                ›
-              </button>
-            </section>
-
-            <section className="summary" aria-label="Podsumowanie dnia">
-              <p className="eyebrow">Podsumowanie dnia</p>
-              <p className="calories-total tabular-nums">{formatValue(day?.totals.calories ?? '0')} <span>kcal</span></p>
-              <div className="macro-list">
+            <section className="day-summary" aria-label="Podsumowanie dnia">
+              <p className="eyebrow">{selectedDate === localDate() ? 'Dzisiaj' : 'Wybrany dzień'}</p>
+              <h2>{formatDate(selectedDate)}</h2>
+              <p className="calories-total tabular-nums">
+                {formatValue(day?.totals.calories ?? '0')} <span>kcal</span>
+              </p>
+              <div className="today-macros">
                 <Macro label="Białko" value={day?.totals.protein ?? '0'} />
                 <Macro label="Tłuszcze" value={day?.totals.fat ?? '0'} />
                 <Macro label="Węglowodany" value={day?.totals.carbohydrates ?? '0'} />
-                <Macro label="WW" value={day?.totals.ww ?? '0'} unit="WW" />
-                <Macro label="WBT" value={day?.totals.wbt ?? '0'} unit="WBT" />
+              </div>
+              <div className="today-extras">
+                <span>WW <strong className="tabular-nums">{formatValue(day?.totals.ww ?? '0')}</strong></span>
+                <span>WBT <strong className="tabular-nums">{formatValue(day?.totals.wbt ?? '0')}</strong></span>
               </div>
             </section>
 
-            <div className="meal-list-heading">
-              <h2>Posiłki</h2>
-              <span className="muted">{day?.meals.length ?? 0}</span>
-            </div>
-
             {error && <p role="alert" className="error-message">{error}</p>}
             {day && day.meals.length === 0 ? (
-              <p className="empty-state">Nie ma jeszcze posiłków w tym dniu.</p>
+              <p className="empty-state">Brak posiłków tego dnia.</p>
             ) : (
-              <div className="meal-list">
+              <div className="meal-timeline">
                 {day?.meals.map((meal) => (
-                  <article className="meal-entry" key={meal.id}>
-                    <div className="meal-entry-main">
-                      <div>
-                        <p className="meal-kind">{mealKindLabel(meal.kind)}</p>
+                  <article className="timeline-meal" key={meal.id}>
+                    <time>{meal.meal_time}</time>
+                    <div className="timeline-line" aria-hidden="true" />
+                    <div className="timeline-content">
+                      <p className="meal-kind">{mealKindLabel(meal.kind)}</p>
+                      <div className="meal-entry-main">
                         <h3>{meal.name}</h3>
+                        <strong className="meal-calories tabular-nums">
+                          {formatValue(meal.totals.calories)} <span>kcal</span>
+                        </strong>
                       </div>
-                      <strong className="meal-calories tabular-nums">
-                        {formatValue(meal.totals.calories)} <span>kcal</span>
-                      </strong>
-                    </div>
-                    <p className="meal-macros">{nutritionLine(meal.totals)}</p>
-                    <details className="meal-details">
-                      <summary>Szczegóły · {meal.ingredients.length} składniki</summary>
-                      <ul>
-                        {meal.ingredients.map((ingredient) => (
-                          <li key={ingredient.id}>
-                            <div>
+                      <p className="meal-macros">
+                        B {formatValue(meal.totals.protein)} · T {formatValue(meal.totals.fat)} · W {formatValue(meal.totals.carbohydrates)}
+                      </p>
+                      <details className="meal-details">
+                        <summary>Szczegóły</summary>
+                        <ul>
+                          {meal.ingredients.map((ingredient) => (
+                            <li key={ingredient.id}>
                               <strong>{ingredient.name} · {formatValue(ingredient.grams, 3)} g</strong>
                               <p>{nutritionLine(ingredient)}</p>
-                              <small className="source-note">
-                                {massSourceLabel(ingredient.mass_source)} · {nutritionSourceLabel(ingredient.nutrition_source)}
-                                {ingredient.mass_uncertain || ingredient.nutrition_uncertain
-                                  ? ' · niepewny szacunek'
-                                  : ''}
-                              </small>
-                              {ingredient.mass_uncertainty_note && (
-                                <small className="source-note">{ingredient.mass_uncertainty_note}</small>
-                              )}
-                              {ingredient.nutrition_uncertainty_note && (
-                                <small className="source-note">{ingredient.nutrition_uncertainty_note}</small>
-                              )}
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                    <div className="meal-actions">
-                      <button className="button button-quiet" onClick={() => openEditMeal(meal)}>Edytuj</button>
-                      <button className="button button-quiet" onClick={() => void deleteMeal(meal)} disabled={submitting}>Usuń</button>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                      <div className="meal-actions">
+                        <button className="button button-quiet" onClick={() => openEditMeal(meal)}>Edytuj</button>
+                        <button className="button button-quiet" onClick={() => void deleteMeal(meal)} disabled={submitting}>Usuń</button>
+                      </div>
                     </div>
                   </article>
                 ))}
               </div>
             )}
-
-            <button className="button button-primary add-meal" onClick={openNewMeal}>
-              + Dodaj posiłek
-            </button>
           </>
+        )}
+
+        {view.kind === 'authenticated' && !form && !composerOpen && activeTab === 'calendar' && (
+          <CalendarView
+            month={calendarMonth}
+            entryDates={entryDates}
+            onMonthChange={setCalendarMonth}
+            onSelectDate={(date) => {
+              setSelectedDate(date)
+              setActiveTab('today')
+              void loadDay(date)
+            }}
+          />
         )}
 
         {view.kind === 'login' && (
@@ -675,8 +664,125 @@ export default function App() {
           </form>
         )}
       </section>
+      {view.kind === 'authenticated' && !form && (
+        <nav className="bottom-nav" aria-label="Nawigacja główna">
+          <button
+            type="button"
+            className={activeTab === 'today' && !composerOpen ? 'bottom-nav-item active' : 'bottom-nav-item'}
+            onClick={() => {
+              setComposerOpen(false)
+              setActiveTab('today')
+              setSelectedDate(localDate())
+              void loadDay(localDate())
+            }}
+          >
+            Dziś
+          </button>
+          <button
+            type="button"
+            className="bottom-nav-add"
+            aria-label="Dodaj posiłek"
+            onClick={() => {
+              setActiveTab('today')
+              openNewMeal()
+            }}
+          >
+            +
+          </button>
+          <button
+            type="button"
+            className={activeTab === 'calendar' && !composerOpen ? 'bottom-nav-item active' : 'bottom-nav-item'}
+            onClick={() => {
+              setComposerOpen(false)
+              setActiveTab('calendar')
+            }}
+          >
+            Kalendarz
+          </button>
+        </nav>
+      )}
       <footer className="app-footer">Dane dziennika są widoczne tylko na Twoim koncie.</footer>
     </main>
+  )
+}
+
+function shiftMonth(month: string, offset: number): string {
+  const [year, monthNumber] = month.split('-').map(Number)
+  const shifted = new Date(Date.UTC(year, monthNumber - 1 + offset, 1))
+  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}`
+}
+
+function CalendarView({
+  month,
+  entryDates,
+  onMonthChange,
+  onSelectDate,
+}: {
+  month: string
+  entryDates: string[]
+  onMonthChange: (month: string) => void
+  onSelectDate: (date: string) => void
+}) {
+  const [year, monthNumber] = month.split('-').map(Number)
+  const first = new Date(Date.UTC(year, monthNumber - 1, 1))
+  const mondayOffset = (first.getUTCDay() + 6) % 7
+  const daysInMonth = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()
+  const cells: (number | null)[] = [
+    ...Array.from({ length: mondayOffset }, () => null),
+    ...Array.from({ length: daysInMonth }, (_, index) => index + 1),
+  ]
+  while (cells.length % 7 !== 0) cells.push(null)
+
+  const monthName = new Intl.DateTimeFormat('pl-PL', {
+    month: 'long',
+    year: 'numeric',
+  }).format(first)
+
+  return (
+    <section className="calendar-view" aria-label="Kalendarz">
+      <header className="calendar-header">
+        <button
+          type="button"
+          className="button button-quiet date-nav"
+          aria-label="Poprzedni miesiąc"
+          onClick={() => onMonthChange(shiftMonth(month, -1))}
+        >
+          ‹
+        </button>
+        <h2>{monthName}</h2>
+        <button
+          type="button"
+          className="button button-quiet date-nav"
+          aria-label="Następny miesiąc"
+          onClick={() => onMonthChange(shiftMonth(month, 1))}
+        >
+          ›
+        </button>
+      </header>
+      <div className="calendar-weekdays" aria-hidden="true">
+        {['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd'].map((day) => <span key={day}>{day}</span>)}
+      </div>
+      <div className="calendar-grid">
+        {cells.map((day, index) => {
+          if (day === null) return <span className="calendar-empty" key={`empty-${index}`} />
+          const date = `${month}-${String(day).padStart(2, '0')}`
+          const hasEntry = entryDates.includes(date)
+          const isToday = date === localDate()
+          return (
+            <button
+              type="button"
+              className={`calendar-day${hasEntry ? ' has-entry' : ''}${isToday ? ' today' : ''}`}
+              key={date}
+              aria-label={`${day} ${monthName}${hasEntry ? ', dzień z wpisami' : ''}`}
+              onClick={() => onSelectDate(date)}
+            >
+              <span>{day}</span>
+              {hasEntry && <i aria-hidden="true" />}
+            </button>
+          )
+        })}
+      </div>
+    </section>
   )
 }
 
