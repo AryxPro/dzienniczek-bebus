@@ -32,6 +32,19 @@ interface RawLabelValues {
   density_g_per_ml: string | null
 }
 
+interface NutritionProvenance {
+  source_type: string
+  source_name: string
+  market: string
+  variant: string
+  portion_grams: string
+  source_date: string | null
+  reference_url: string | null
+  verified: boolean
+  calories_min_per_100g: string | null
+  calories_max_per_100g: string | null
+}
+
 interface ReviewIngredient {
   name: string
   grams: string
@@ -49,6 +62,7 @@ interface ReviewIngredient {
   nutrition_uncertainty_note: string | null
   label_basis: string | null
   raw_label_values: RawLabelValues | null
+  provenance: NutritionProvenance | null
 }
 
 interface RecognitionResponse {
@@ -206,7 +220,7 @@ async function mealPhotoDateTime(file: File, fromGallery: boolean): Promise<stri
 
 const nutritionSourceLabels: Record<NutritionSource, string> = {
   label: 'Z etykiety',
-  product_data: 'Dane produktu',
+  product_data: 'Dane producenta/bazy',
   ai_estimate: 'Szacunek AI',
   user: 'Wpisane przez Ciebie',
 }
@@ -299,6 +313,7 @@ function emptyIngredient(): ReviewIngredient {
     nutrition_uncertainty_note: null,
     label_basis: null,
     raw_label_values: null,
+    provenance: null,
   }
 }
 
@@ -903,6 +918,16 @@ export default function MealComposer({ onCancel, onSaved }: Props) {
               </div>
               {ingredient.label_basis && (
                 <p className="source-note">Podstawa z etykiety: {ingredient.label_basis}</p>
+              )}
+              {ingredient.provenance && (
+                <p className="source-note">
+                  {ingredient.provenance.market} · {ingredient.provenance.variant} · masa porcji {ingredient.provenance.portion_grams} g
+                  {' · źródło: '}{ingredient.provenance.source_name}
+                  {!ingredient.provenance.verified && ' (niezweryfikowane)'}
+                  {ingredient.provenance.calories_min_per_100g && ingredient.provenance.calories_max_per_100g
+                    ? ` · zakres kalorii na 100 g: ${ingredient.provenance.calories_min_per_100g}–${ingredient.provenance.calories_max_per_100g} kcal`
+                    : ''}
+                </p>
               )}
               {ingredient.raw_label_values && (
                 <p className="source-note">

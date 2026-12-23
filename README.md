@@ -87,6 +87,7 @@ Do rozpoznawania trafia też aktualny czas `Europe/Warsaw`; model odczytuje z op
 Frontend sprawdza aktualizacje PWA na starcie, po powrocie do aplikacji i co godzinę. Nowy service worker przejmuje klientów, ale widok przeładowuje się dopiero po zamknięciu formularza, aby nie utracić niezapisanego wpisu. `index.html` i `sw.js` są serwowane z `Cache-Control: no-cache`.
 
 Propozycja AI jest wyłącznie podglądem. Użytkownik może poprawić składniki, gramaturę i wartości na 100 g, a zapis następuje dopiero po zatwierdzeniu. Jawnie podana masa jest zachowywana; przy masie całej wieloskładnikowej porcji proporcje składników są oznaczone jako szacowane. Wartości etykiety są konwertowane na 100 g tylko wtedy, gdy znana jest podstawa i masa/gęstość; w przeciwnym razie wymagają ręcznego uzupełnienia.
+Lokalny katalog rozpoznaje jedynie jawnie zdefiniowane fixture i zawsze zwraca backendowe provenance. Dane przekazane przez użytkownika w wiadomości nie są automatycznie oznaczane jako oficjalne; UI wyświetla market, wariant, masę porcji i status weryfikacji. Rekordy z bazy mogą być użyte przed estymacją AI, ale brak wiarygodnego dopasowania nadal oznacza wynik jako „Szacunek AI”. Groq działa z temperaturą `0` i `top_p=1`; seed nie jest deklarowany jako gwarancja identycznej odpowiedzi dostawcy.
 
 WW i WBT są liczone przez backend według wzorów projektu: `WW = węglowodany / 10`, `WBT = (białko * 4 + tłuszcz * 9) / 100`. Do WW używana jest wartość węglowodanów z etykiety UE bez ponownego odejmowania błonnika.
 

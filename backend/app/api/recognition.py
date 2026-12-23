@@ -20,12 +20,14 @@ from app.models.user import User
 from app.models.user_session import UserSession
 from app.services.groq_recognition import (
     AIIngredient,
+    AIProposal,
     GroqRecognitionError,
     GroqRecognitionTimeout,
     GroqRecognitionUnavailable,
     recognize_with_groq,
 )
 from app.services.image_processing import ImageProcessingError, sanitize_image
+from app.services.nutrition_catalog import lookup_nutrition_record
 
 router = APIRouter(prefix="/meals", tags=["meal-recognition"])
 
@@ -70,6 +72,27 @@ class LabelValues(BaseModel):
         return str(value) if value is not None else None
 
 
+class NutritionProvenance(BaseModel):
+    source_type: str
+    source_name: str
+    market: str
+    variant: str
+    portion_grams: Decimal
+    source_date: str | None
+    reference_url: str | None
+    verified: bool
+    calories_min_per_100g: Decimal | None = None
+    calories_max_per_100g: Decimal | None = None
+
+    @field_serializer(
+        "portion_grams",
+        "calories_min_per_100g",
+        "calories_max_per_100g",
+    )
+    def serialize_decimal(self, value: Decimal | None) -> str | None:
+        return str(value) if value is not None else None
+
+
 class RecognitionIngredient(BaseModel):
     name: str
     grams: Decimal | None
@@ -88,6 +111,7 @@ class RecognitionIngredient(BaseModel):
     label_basis: str | None
     raw_label_values: LabelValues | None
     totals: NutritionTotals | None
+    provenance: NutritionProvenance | None = None
 
     @field_serializer(
         "grams",
@@ -492,29 +516,54 @@ def recognize_meal(
         ) from exc
 
     now = datetime.now(ZoneInfo("Europe/Warsaw"))
-    try:
-        groq_description = (
-            f"{cleaned_description}\nAktualny czas Europe/Warsaw: {now.isoformat(timespec='minutes')}"
+    catalog_record = lookup_nutrition_record(cleaned_description)
+    if catalog_record is not None:
+        proposal = AIProposal(
+            meal_name=catalog_record.name,
+            ingredients=[
+                AIIngredient(
+                    name=catalog_record.name,
+                    grams=catalog_record.portion_grams,
+                    calories=catalog_record.calories_per_100g,
+                    protein=catalog_record.protein_per_100g,
+                    fat=catalog_record.fat_per_100g,
+                    carbohydrates=catalog_record.carbohydrates_per_100g,
+                    nutrition_basis="per_100g",
+                    label_match=False,
+                    mass_confidence_percent=100 if not catalog_record.verified else 100,
+                    nutrition_confidence_percent=45 if not catalog_record.verified else 95,
+                    mass_uncertain=not catalog_record.verified,
+                    nutrition_uncertain=not catalog_record.verified,
+                    nutrition_uncertainty_note=(
+                        "Rekord lokalny pochodzi z niezweryfikowanego przekazu użytkownika."
+                        if not catalog_record.verified
+                        else None
+                    ),
+                )
+            ],
         )
-        proposal = recognize_with_groq(
-            settings,
-            groq_description,
-            sanitized_images,
-            user_weight_g,
-            photo_shows_partial,
-        )
-    except GroqRecognitionTimeout as exc:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)
-        ) from exc
-    except GroqRecognitionUnavailable as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
-        ) from exc
-    except GroqRecognitionError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
-        ) from exc
+    else:
+        try:
+            proposal = recognize_with_groq(
+                settings,
+                cleaned_description,
+                sanitized_images,
+                user_weight_g,
+                photo_shows_partial,
+                now.isoformat(timespec="minutes"),
+            )
+        except GroqRecognitionTimeout as exc:
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)
+            ) from exc
+        except GroqRecognitionUnavailable as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+            ) from exc
+        except GroqRecognitionError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
+            ) from exc
 
     has_label_images = bool(label_images)
     preview_items: list[RecognitionIngredient] = []
@@ -574,6 +623,28 @@ def recognize_meal(
             has_label_images=has_label_images,
             label_readable=proposal.label_readable,
         )
+        provenance = None
+        if catalog_record is not None:
+            nutrition_source = NutritionSource.PRODUCT_DATA
+            nutrition_confidence = 45 if not catalog_record.verified else 95
+            nutrition_uncertain = not catalog_record.verified
+            nutrition_note = (
+                "Rekord lokalny nie został jeszcze potwierdzony wiarygodnym źródłem producenta/bazy."
+                if not catalog_record.verified
+                else "Zweryfikowany rekord danych żywieniowych."
+            )
+            provenance = NutritionProvenance(
+                source_type=catalog_record.source_type,
+                source_name=catalog_record.source_name,
+                market=catalog_record.market,
+                variant=catalog_record.variant,
+                portion_grams=catalog_record.portion_grams,
+                source_date=catalog_record.source_date,
+                reference_url=catalog_record.reference_url,
+                verified=catalog_record.verified,
+                calories_min_per_100g=catalog_record.calories_min_per_100g,
+                calories_max_per_100g=catalog_record.calories_max_per_100g,
+            )
         grams = suggested_weights[index]
         calories = nutrition_values["calories_per_100g"]
         protein = nutrition_values["protein_per_100g"]
@@ -621,6 +692,7 @@ def recognize_meal(
                     else None
                 ),
                 totals=totals,
+                provenance=provenance,
             )
         )
 

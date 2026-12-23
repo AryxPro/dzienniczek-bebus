@@ -159,7 +159,14 @@ def test_label_values_are_converted_deterministically_from_serving(
     )
     seen_images: list[tuple[str, bytes]] = []
 
-    def fake_groq(settings, description, images, user_weight_g, photo_shows_partial):
+    def fake_groq(
+        settings,
+        description,
+        images,
+        user_weight_g,
+        photo_shows_partial,
+        current_time="",
+    ):
         seen_images.extend(images)
         return proposal
 
@@ -351,6 +358,59 @@ def test_backend_calculates_ww_and_wbt(api_client: TestClient) -> None:
     }
 
 
+def test_burger_fixture_uses_deterministic_per_100g_and_preserves_320g(
+    api_client: TestClient,
+    monkeypatch,
+) -> None:
+    csrf = log_in(api_client)
+    monkeypatch.setattr(
+        recognition_api,
+        "recognize_with_groq",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("Verified fixture must be resolved without Groq")
+        ),
+    )
+
+    response = api_client.post(
+        "/api/meals/recognize",
+        data={"description": "Burger Drwala z żurawiną"},
+        headers={"X-CSRF-Token": csrf},
+    )
+
+    assert response.status_code == 200
+    ingredient = response.json()["ingredients"][0]
+    assert ingredient["grams"] == "320"
+    assert ingredient["calories_per_100g"] == "293.75"
+    assert ingredient["protein_per_100g"] == "12.1875"
+    assert ingredient["fat_per_100g"] == "15.9375"
+    assert ingredient["carbohydrates_per_100g"] == "24.0625"
+    assert ingredient["nutrition_source"] == "product_data"
+    assert ingredient["provenance"]["verified"] is False
+    assert Decimal(ingredient["totals"]["calories"]) == Decimal("940")
+    assert Decimal(ingredient["totals"]["ww"]) == Decimal("7.7")
+    assert Decimal(ingredient["totals"]["wbt"]) == Decimal("6.15")
+
+
+def test_golabek_fixture_exposes_uncertain_calorie_range(
+    api_client: TestClient,
+    monkeypatch,
+) -> None:
+    csrf = log_in(api_client)
+    response = api_client.post(
+        "/api/meals/recognize",
+        data={"description": "Gołąbek w sosie pomidorowym"},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert response.status_code == 200
+    ingredient = response.json()["ingredients"][0]
+    assert ingredient["grams"] == "130"
+    provenance = ingredient["provenance"]
+    assert provenance["calories_min_per_100g"] == "140"
+    assert provenance["calories_max_per_100g"] == "170"
+    assert ingredient["nutrition_source"] == "product_data"
+    assert ingredient["nutrition_uncertain"] is True
+
+
 def test_groq_client_sends_sanitized_images_and_parses_json(monkeypatch) -> None:
     expected = AIProposal(ingredients=[make_ai_item()])
     captured: dict[str, Any] = {}
@@ -389,6 +449,8 @@ def test_groq_client_sends_sanitized_images_and_parses_json(monkeypatch) -> None
     assert result.ingredients[0].name == "Banan"
     assert captured["url"] == "https://api.groq.com/openai/v1/chat/completions"
     assert captured["body"]["model"] == "qwen/qwen3.8-27b"
+    assert captured["body"]["temperature"] == 0
+    assert captured["body"]["top_p"] == 1
     user_content = captured["body"]["messages"][1]["content"]
     assert any(
         block.get("image_url", {}).get("url", "").endswith(
