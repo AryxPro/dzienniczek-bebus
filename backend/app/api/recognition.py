@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field, field_serializer
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import get_current_user, require_csrf
 from app.api.meals import (
@@ -18,12 +20,15 @@ from app.api.meals import (
 from app.config import Settings, get_settings
 from app.models.user import User
 from app.models.user_session import UserSession
+from app.models.meal import Meal
+from app.db.session import get_db
 from app.services.groq_recognition import (
     AIIngredient,
     AIProposal,
     GroqRecognitionError,
     GroqRecognitionTimeout,
     GroqRecognitionUnavailable,
+    compare_meal_consumption,
     recognize_with_groq,
 )
 from app.services.image_processing import ImageProcessingError, sanitize_image
@@ -132,6 +137,16 @@ class RecognitionResponse(BaseModel):
     ingredients: list[RecognitionIngredient]
     label_warning: str | None
     portion_weight_warning: str | None
+
+
+class ConsumptionComparisonResponse(BaseModel):
+    consumed_fraction: Decimal
+    confidence_percent: int
+    uncertainty_note: str | None
+
+    @field_serializer("consumed_fraction")
+    def serialize_consumed_fraction(self, value: Decimal) -> str:
+        return str(value)
 
 
 MEAL_KINDS = (
@@ -431,6 +446,61 @@ def _distribute_user_weight(
         [True for _ in items],
         [note for _ in items],
         None,
+    )
+
+
+@router.post("/{meal_id}/compare-consumption", response_model=ConsumptionComparisonResponse)
+def compare_consumption(
+    meal_id: int,
+    privacy_confirmed: bool = Form(default=False),
+    before_image: UploadFile = File(...),
+    after_image: UploadFile = File(...),
+    _session_row: UserSession = Depends(require_csrf),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> ConsumptionComparisonResponse:
+    meal = db.scalar(
+        select(Meal)
+        .where(Meal.id == meal_id, Meal.user_id == current_user.id)
+        .options(selectinload(Meal.ingredients))
+    )
+    if meal is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nie znaleziono posiłku.")
+    if not privacy_confirmed:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Potwierdź, że zdjęcia nie zawierają danych osobowych ani medycznych.",
+        )
+
+    try:
+        before_bytes = before_image.file.read(4 * 1024 * 1024 + 1)
+        after_bytes = after_image.file.read(4 * 1024 * 1024 + 1)
+        if len(before_bytes) > 4 * 1024 * 1024 or len(after_bytes) > 4 * 1024 * 1024:
+            raise ImageProcessingError("Każde zdjęcie musi mieć maksymalnie 4 MB.")
+        before_clean = sanitize_image(before_bytes)
+        after_clean = sanitize_image(after_bytes)
+    except ImageProcessingError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+    try:
+        comparison = compare_meal_consumption(
+            settings,
+            before_clean,
+            after_clean,
+            meal.name,
+        )
+    except GroqRecognitionTimeout as exc:
+        raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)) from exc
+    except GroqRecognitionUnavailable as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    except GroqRecognitionError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+    return ConsumptionComparisonResponse(
+        consumed_fraction=comparison.consumed_fraction,
+        confidence_percent=comparison.confidence_percent,
+        uncertainty_note=comparison.uncertainty_note,
     )
 
 

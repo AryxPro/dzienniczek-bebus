@@ -78,6 +78,7 @@ class MealInput(BaseModel):
     meal_date: date
     meal_time: str = Field(default="12:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     ingredients: list[IngredientInput] = Field(min_length=1, max_length=100)
+    consumed_fraction: Decimal | None = Field(default=None, ge=ZERO, le=Decimal("1"))
 
     @field_validator("name")
     @classmethod
@@ -414,21 +415,33 @@ def update_meal(
     meal.meal_time = payload.meal_time
     meal.name = payload.name.strip()
     meal.kind = payload.kind.value
+    fraction = payload.consumed_fraction
     meal.ingredients = [
         Ingredient(
             name=item.name.strip(),
-            grams=item.grams,
+            grams=item.grams * fraction if fraction is not None else item.grams,
             calories_per_100g=item.calories_per_100g,
             protein_per_100g=item.protein_per_100g,
             fat_per_100g=item.fat_per_100g,
             carbohydrates_per_100g=item.carbohydrates_per_100g,
-            mass_source=item.mass_source.value,
+            mass_source="user" if fraction is not None else item.mass_source.value,
             nutrition_source=item.nutrition_source.value,
-            mass_confidence_percent=item.mass_confidence_percent,
+            mass_confidence_percent=(
+                100 if fraction is None or fraction == Decimal("1")
+                else min(item.mass_confidence_percent, 60)
+            ),
             nutrition_confidence_percent=item.nutrition_confidence_percent,
-            mass_uncertain=item.mass_uncertain,
+            mass_uncertain=(
+                item.mass_uncertain
+                if fraction is None or fraction == Decimal("1")
+                else True
+            ),
             nutrition_uncertain=item.nutrition_uncertain,
-            mass_uncertainty_note=item.mass_uncertainty_note,
+            mass_uncertainty_note=(
+                item.mass_uncertainty_note
+                if fraction is None or fraction == Decimal("1")
+                else f"Użytkownik potwierdził zjedzenie {fraction * HUNDRED}% zapisanej porcji."
+            ),
             nutrition_uncertainty_note=item.nutrition_uncertainty_note,
             label_basis=item.label_basis,
         )

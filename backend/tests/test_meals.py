@@ -1,4 +1,5 @@
 from fastapi.testclient import TestClient
+from decimal import Decimal
 from sqlalchemy.orm import Session
 
 from app.models.user import User
@@ -126,6 +127,25 @@ def test_edit_delete_and_history(api_client: TestClient) -> None:
     deleted = api_client.delete(f"/api/meals/{meal_id}", headers=headers)
     assert deleted.status_code == 204
     assert api_client.get(f"/api/meals?date={TODAY}").json()["meals"] == []
+
+
+def test_edit_meal_applies_consumed_fraction_proportionally(api_client: TestClient) -> None:
+    csrf = log_in(api_client)
+    headers = {"X-CSRF-Token": csrf}
+    created = api_client.post("/api/meals", json=meal_payload(), headers=headers)
+    assert created.status_code == 201
+    meal_id = created.json()["id"]
+
+    correction = meal_payload()
+    correction["consumed_fraction"] = "0.5"
+    edited = api_client.put(f"/api/meals/{meal_id}", json=correction, headers=headers)
+
+    assert edited.status_code == 200
+    ingredients = edited.json()["ingredients"]
+    assert Decimal(ingredients[0]["grams"]) == Decimal("75")
+    assert Decimal(ingredients[1]["grams"]) == Decimal("25")
+    assert ingredients[0]["mass_uncertain"] is True
+    assert Decimal(edited.json()["totals"]["calories"]) == Decimal("101.275")
 
 
 def test_meals_are_isolated_by_authenticated_user(

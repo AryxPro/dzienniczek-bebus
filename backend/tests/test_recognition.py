@@ -411,6 +411,56 @@ def test_golabek_fixture_exposes_uncertain_calorie_range(
     assert ingredient["nutrition_uncertain"] is True
 
 
+def test_compare_consumption_requires_owned_meal_and_returns_ai_fraction(
+    api_client: TestClient,
+    monkeypatch,
+) -> None:
+    csrf = log_in(api_client)
+    created = api_client.post(
+        "/api/meals",
+        json={
+            "name": "Burger",
+            "kind": "obiad",
+            "meal_date": "2026-12-23",
+            "meal_time": "13:00",
+            "ingredients": [{
+                "name": "Burger",
+                "grams": "300",
+                "calories_per_100g": "300",
+                "protein_per_100g": "20",
+                "fat_per_100g": "15",
+                "carbohydrates_per_100g": "25",
+            }],
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    meal_id = created.json()["id"]
+
+    from app.services.groq_recognition import AIConsumptionComparison
+    monkeypatch.setattr(
+        recognition_api,
+        "compare_meal_consumption",
+        lambda *args: AIConsumptionComparison(
+            consumed_fraction="0.5",
+            confidence_percent=72,
+            uncertainty_note="Kadr po jedzeniu jest częściowo zakryty.",
+        ),
+    )
+
+    response = api_client.post(
+        f"/api/meals/{meal_id}/compare-consumption",
+        data={"privacy_confirmed": "true"},
+        files=[
+            ("before_image", ("before.jpg", make_label_photo(), "image/jpeg")),
+            ("after_image", ("after.jpg", make_label_photo(), "image/jpeg")),
+        ],
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert response.status_code == 200
+    assert Decimal(response.json()["consumed_fraction"]) == Decimal("0.5")
+    assert response.json()["confidence_percent"] == 72
+
+
 def test_groq_client_sends_sanitized_images_and_parses_json(monkeypatch) -> None:
     expected = AIProposal(ingredients=[make_ai_item()])
     captured: dict[str, Any] = {}

@@ -90,6 +90,7 @@ interface MealDraft {
   meal_date: string
   meal_time: string
   ingredients: IngredientDraft[]
+  consumed_fraction?: number
 }
 
 const emptyIngredient = (): IngredientDraft => ({
@@ -157,6 +158,14 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<'today' | 'calendar'>('today')
   const [calendarMonth, setCalendarMonth] = useState(localDate().slice(0, 7))
   const [entryDates, setEntryDates] = useState<string[]>([])
+  const [consumedPercent, setConsumedPercent] = useState(100)
+  const [consumedGrams, setConsumedGrams] = useState('')
+  const [originalMealGrams, setOriginalMealGrams] = useState(0)
+  const [beforePhoto, setBeforePhoto] = useState<File | null>(null)
+  const [afterPhoto, setAfterPhoto] = useState<File | null>(null)
+  const [comparisonConfidence, setComparisonConfidence] = useState<number | null>(null)
+  const [comparisonNote, setComparisonNote] = useState<string | null>(null)
+  const [comparingPhotos, setComparingPhotos] = useState(false)
 
   const loadSession = async () => {
     setView({ kind: 'loading' })
@@ -307,6 +316,13 @@ export default function App() {
   const openEditMeal = (meal: Meal) => {
     setComposerOpen(false)
     setEditingId(meal.id)
+    setConsumedPercent(100)
+    setConsumedGrams('')
+    setOriginalMealGrams(meal.ingredients.reduce((sum, ingredient) => sum + Number(ingredient.grams), 0))
+    setBeforePhoto(null)
+    setAfterPhoto(null)
+    setComparisonConfidence(null)
+    setComparisonNote(null)
     setForm({
       name: meal.name,
       kind: meal.kind,
@@ -324,6 +340,42 @@ export default function App() {
     setError(null)
   }
 
+  const compareConsumedPhotos = async () => {
+    if (editingId === null || !beforePhoto || !afterPhoto) return
+    setError(null)
+    setComparingPhotos(true)
+    try {
+      const body = new FormData()
+      body.append('privacy_confirmed', 'true')
+      body.append('before_image', beforePhoto)
+      body.append('after_image', afterPhoto)
+      const response = await fetch(`/api/meals/${editingId}/compare-consumption`, {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': getCookie('bebus_csrf') ?? '' },
+        body,
+      })
+      if (!response.ok) throw new Error(await readError(response))
+      const result = await response.json() as {
+        consumed_fraction: string
+        confidence_percent: number
+        uncertainty_note: string | null
+      }
+      const percent = Math.max(0, Math.min(100, Number(result.consumed_fraction) * 100))
+      setConsumedPercent(percent)
+      setConsumedGrams(
+        originalMealGrams > 0
+          ? String(Math.round(originalMealGrams * percent / 100 * 10) / 10)
+          : '',
+      )
+      setComparisonConfidence(result.confidence_percent)
+      setComparisonNote(result.uncertainty_note)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Nie udało się porównać zdjęć.')
+    } finally {
+      setComparingPhotos(false)
+    }
+  }
+
   const saveMeal = async (event: FormEvent) => {
     event.preventDefault()
     if (!form) return
@@ -336,7 +388,10 @@ export default function App() {
           'Content-Type': 'application/json',
           'X-CSRF-Token': getCookie('bebus_csrf') ?? '',
         },
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          ...form,
+          ...(editingId !== null ? { consumed_fraction: consumedPercent / 100 } : {}),
+        }),
       })
       if (!response.ok) throw new Error(await readError(response))
       const savedMeal = (await response.json()) as Meal
@@ -453,6 +508,85 @@ export default function App() {
                 />
               </label>
             </div>
+            {editingId !== null && (
+              <fieldset className="consumed-correction">
+                <legend>Ile zjadłeś?</legend>
+                <div className="form-row">
+                  <label className="field">
+                    <span>Procent całej porcji</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.1"
+                      value={consumedPercent}
+                      onChange={(event) => {
+                        const percent = Math.max(1, Math.min(100, Number(event.target.value) || 1))
+                        setConsumedPercent(percent)
+                        setConsumedGrams(
+                          originalMealGrams > 0
+                            ? String(Math.round(originalMealGrams * percent / 100 * 10) / 10)
+                            : '',
+                        )
+                      }}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Albo masa zjedzona (g)</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max={originalMealGrams || undefined}
+                      step="0.1"
+                      value={consumedGrams}
+                      onChange={(event) => {
+                        const grams = event.target.value
+                        setConsumedGrams(grams)
+                        if (originalMealGrams > 0) {
+                          const percent = Math.max(1, Math.min(100, Number(grams) / originalMealGrams * 100))
+                          setConsumedPercent(percent)
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+                <p className="muted">
+                  Wartości posiłku zostaną przeliczone proporcjonalnie do zjedzonej części.
+                </p>
+                <div className="form-row">
+                  <label className="field">
+                    <span>Zdjęcie przed jedzeniem</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(event) => setBeforePhoto(event.target.files?.[0] ?? null)}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Zdjęcie po jedzeniu</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(event) => setAfterPhoto(event.target.files?.[0] ?? null)}
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  disabled={!beforePhoto || !afterPhoto || comparingPhotos}
+                  onClick={() => void compareConsumedPhotos()}
+                >
+                  {comparingPhotos ? 'Porównuję zdjęcia…' : 'Porównaj zdjęcia AI'}
+                </button>
+                {comparisonConfidence !== null && (
+                  <p className="muted">
+                    Proponowana korekta: {consumedPercent.toFixed(1)}% · pewność {comparisonConfidence}%.
+                    {comparisonNote ? ` ${comparisonNote}` : ''}
+                  </p>
+                )}
+              </fieldset>
+            )}
 
             <div className="ingredients-heading">
               <h2>Składniki</h2>

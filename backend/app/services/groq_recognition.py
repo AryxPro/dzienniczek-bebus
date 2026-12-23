@@ -65,6 +65,12 @@ class AIProposal(BaseModel):
     ] | None = None
 
 
+class AIConsumptionComparison(BaseModel):
+    consumed_fraction: Decimal = Field(ge=Decimal("0"), le=Decimal("1"))
+    confidence_percent: int = Field(ge=0, le=100)
+    uncertainty_note: str | None = Field(default=None, max_length=500)
+
+
 class GroqRecognitionError(Exception):
     pass
 
@@ -184,6 +190,108 @@ Wymagany kształt JSON:
   "label_warning": null
 }}
 """.strip()
+
+
+def compare_meal_consumption(
+    settings: Settings,
+    before_image: bytes,
+    after_image: bytes,
+    meal_name: str,
+) -> AIConsumptionComparison:
+    if not settings.groq_api_key.strip():
+        raise GroqRecognitionUnavailable(
+            "Rozpoznawanie AI nie jest skonfigurowane. Ustaw GROQ_API_KEY w pliku .env."
+        )
+
+    content: list[dict[str, object]] = [
+        {
+            "type": "text",
+            "text": (
+                f"Porównaj dwa zdjęcia tego samego posiłku: „{meal_name}”. "
+                "Pierwsze zdjęcie przedstawia porcję przed jedzeniem, drugie po jedzeniu. "
+                "Oszacuj, jaka część łącznie zjedzonej masy pozostała? Zwróć wyłącznie "
+                "fraction w zakresie 0–1, gdzie 1 oznacza zjedzenie całego posiłku, "
+                "a 0 brak zjedzenia. Jeżeli zdjęcia nie są porównywalne, zwróć najbardziej "
+                "ostrożny szacunek i oznacz niepewność."
+            ),
+        },
+        {
+            "type": "text",
+            "text": "Zdjęcie przed jedzeniem:",
+        },
+        {
+            "type": "image_url",
+            "image_url": {
+                "url": f"data:image/jpeg;base64,{base64.b64encode(before_image).decode('ascii')}",
+            },
+        },
+        {
+            "type": "text",
+            "text": "Zdjęcie po jedzeniu:",
+        },
+        {
+            "type": "image_url",
+            "image_url": {
+                "url": f"data:image/jpeg;base64,{base64.b64encode(after_image).decode('ascii')}",
+            },
+        },
+    ]
+
+    prompt = f"""
+Zwróć wyłącznie JSON:
+{{
+  "consumed_fraction": 0.5,
+  "confidence_percent": 50,
+  "uncertainty_note": "Krótki opis niepewności po polsku"
+}}
+Nie dodawaj tekstu poza JSON. Nie zakładaj identycznego kadru ani identycznej wagi
+porcji. Szacuj proporcję zjedzonej masy tylko na podstawie widocznej różnicy.
+""".strip()
+    content.append({"type": "text", "text": prompt})
+
+    try:
+        response = httpx.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {settings.groq_api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": settings.groq_vision_model,
+                "messages": [
+                    {"role": "system", "content": RECOGNITION_SYSTEM_PROMPT},
+                    {"role": "user", "content": content},
+                ],
+                "response_format": {"type": "json_object"},
+                "temperature": 0,
+                "top_p": 1,
+                "max_completion_tokens": 500,
+            },
+            timeout=httpx.Timeout(45.0, connect=10.0),
+        )
+    except httpx.TimeoutException as exc:
+        raise GroqRecognitionTimeout("Analiza porównania trwała zbyt długo.") from exc
+    except httpx.RequestError as exc:
+        raise GroqRecognitionUnavailable(
+            "Nie udało się połączyć z usługą porównania zdjęć."
+        ) from exc
+
+    if response.status_code >= 400:
+        raise GroqRecognitionError("Nie udało się porównać zdjęć posiłku.")
+
+    try:
+        response_data = response.json()
+        content_text = response_data["choices"][0]["message"]["content"]
+        return AIConsumptionComparison.model_validate_json(content_text)
+    except (
+        json.JSONDecodeError,
+        UnicodeDecodeError,
+        KeyError,
+        IndexError,
+        TypeError,
+        ValidationError,
+    ) as exc:
+        raise GroqRecognitionError("Usługa zwróciła nieprawidłową ocenę porcji.") from exc
 
 
 def recognize_with_groq(
