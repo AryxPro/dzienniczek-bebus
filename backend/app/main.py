@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse
 from app.api.auth import router as auth_router
 from app.api.health import router as health_router
 from app.api.meals import router as meals_router
+from app.api.recognition import router as recognition_router
 from app.config import get_settings
 
 settings = get_settings()
@@ -23,6 +24,7 @@ app = FastAPI(title=settings.app_name, lifespan=lifespan)
 app.include_router(health_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
 app.include_router(meals_router, prefix="/api")
+app.include_router(recognition_router, prefix="/api")
 
 
 def _resolve_static_dir() -> Path | None:

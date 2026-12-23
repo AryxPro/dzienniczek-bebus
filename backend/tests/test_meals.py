@@ -77,6 +77,8 @@ def test_create_meal_calculates_exact_values_on_backend(api_client: TestClient) 
         "protein": "6.75",
         "fat": "3.55",
         "carbohydrates": "31.70",
+        "ww": "3.170",
+        "wbt": "0.5895",
     }
     assert meal["ingredients"][0]["grams"] == "150"
     assert meal["ingredients"][0]["calories"] == "152.55"

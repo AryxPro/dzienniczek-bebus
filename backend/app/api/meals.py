@@ -19,6 +19,7 @@ router = APIRouter(prefix="/meals", tags=["meals"])
 
 ZERO = Decimal("0")
 HUNDRED = Decimal("100")
+TEN = Decimal("10")
 
 
 class MealKind(StrEnum):
@@ -30,15 +31,37 @@ class MealKind(StrEnum):
     SNACK = "przekaska"
 
 
+class MassSource(StrEnum):
+    USER = "user"
+    USER_PORTION_SPLIT = "user_portion_split"
+    AI_ESTIMATE = "ai_estimate"
+
+
+class NutritionSource(StrEnum):
+    USER = "user"
+    LABEL = "label"
+    PRODUCT_DATA = "product_data"
+    AI_ESTIMATE = "ai_estimate"
+
+
 class IngredientInput(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    grams: Decimal = Field(gt=ZERO, max_digits=16, decimal_places=8)
-    calories_per_100g: Decimal = Field(ge=ZERO, max_digits=16, decimal_places=8)
-    protein_per_100g: Decimal = Field(ge=ZERO, max_digits=16, decimal_places=8)
-    fat_per_100g: Decimal = Field(ge=ZERO, max_digits=16, decimal_places=8)
+    grams: Decimal = Field(gt=ZERO, max_digits=40, decimal_places=28)
+    calories_per_100g: Decimal = Field(ge=ZERO, max_digits=40, decimal_places=28)
+    protein_per_100g: Decimal = Field(ge=ZERO, max_digits=40, decimal_places=28)
+    fat_per_100g: Decimal = Field(ge=ZERO, max_digits=40, decimal_places=28)
     carbohydrates_per_100g: Decimal = Field(
-        ge=ZERO, max_digits=16, decimal_places=8
+        ge=ZERO, max_digits=40, decimal_places=28
     )
+    mass_source: MassSource = MassSource.USER
+    nutrition_source: NutritionSource = NutritionSource.USER
+    mass_confidence_percent: int = Field(default=100, ge=0, le=100)
+    nutrition_confidence_percent: int = Field(default=100, ge=0, le=100)
+    mass_uncertain: bool = False
+    nutrition_uncertain: bool = False
+    mass_uncertainty_note: str | None = Field(default=None, max_length=500)
+    nutrition_uncertainty_note: str | None = Field(default=None, max_length=500)
+    label_basis: str | None = Field(default=None, max_length=32)
 
     @field_validator("name")
     @classmethod
@@ -50,7 +73,7 @@ class IngredientInput(BaseModel):
 
 
 class MealInput(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+    name: str = Field(default="Posiłek", min_length=1, max_length=120)
     kind: MealKind
     meal_date: date
     ingredients: list[IngredientInput] = Field(min_length=1, max_length=100)
@@ -69,8 +92,10 @@ class NutritionTotals(BaseModel):
     protein: Decimal
     fat: Decimal
     carbohydrates: Decimal
+    ww: Decimal
+    wbt: Decimal
 
-    @field_serializer("calories", "protein", "fat", "carbohydrates")
+    @field_serializer("calories", "protein", "fat", "carbohydrates", "ww", "wbt")
     def serialize_decimal(self, value: Decimal) -> str:
         return str(value)
 
@@ -81,6 +106,8 @@ class IngredientResponse(IngredientInput):
     protein: Decimal
     fat: Decimal
     carbohydrates: Decimal
+    ww: Decimal
+    wbt: Decimal
 
     @field_serializer(
         "grams",
@@ -92,6 +119,8 @@ class IngredientResponse(IngredientInput):
         "protein",
         "fat",
         "carbohydrates",
+        "ww",
+        "wbt",
     )
     def serialize_decimal(self, value: Decimal) -> str:
         return str(value)
@@ -113,13 +142,54 @@ class DayResponse(BaseModel):
     totals: NutritionTotals
 
 
-def _ingredient_totals(ingredient: Ingredient) -> NutritionTotals:
-    multiplier = ingredient.grams / HUNDRED
+class CalculationIngredientInput(BaseModel):
+    grams: Decimal = Field(gt=ZERO, max_digits=40, decimal_places=28)
+    calories_per_100g: Decimal = Field(ge=ZERO, max_digits=40, decimal_places=28)
+    protein_per_100g: Decimal = Field(ge=ZERO, max_digits=40, decimal_places=28)
+    fat_per_100g: Decimal = Field(ge=ZERO, max_digits=40, decimal_places=28)
+    carbohydrates_per_100g: Decimal = Field(
+        ge=ZERO, max_digits=40, decimal_places=28
+    )
+
+
+class CalculationRequest(BaseModel):
+    ingredients: list[CalculationIngredientInput] = Field(min_length=1, max_length=100)
+
+
+class CalculationResponse(BaseModel):
+    ingredients: list[NutritionTotals]
+    totals: NutritionTotals
+
+
+def calculate_nutrition(
+    grams: Decimal,
+    calories_per_100g: Decimal,
+    protein_per_100g: Decimal,
+    fat_per_100g: Decimal,
+    carbohydrates_per_100g: Decimal,
+) -> NutritionTotals:
+    multiplier = grams / HUNDRED
+    calories = calories_per_100g * multiplier
+    protein = protein_per_100g * multiplier
+    fat = fat_per_100g * multiplier
+    carbohydrates = carbohydrates_per_100g * multiplier
     return NutritionTotals(
-        calories=ingredient.calories_per_100g * multiplier,
-        protein=ingredient.protein_per_100g * multiplier,
-        fat=ingredient.fat_per_100g * multiplier,
-        carbohydrates=ingredient.carbohydrates_per_100g * multiplier,
+        calories=calories,
+        protein=protein,
+        fat=fat,
+        carbohydrates=carbohydrates,
+        ww=carbohydrates / TEN,
+        wbt=(protein * Decimal("4") + fat * Decimal("9")) / HUNDRED,
+    )
+
+
+def _ingredient_totals(ingredient: Ingredient) -> NutritionTotals:
+    return calculate_nutrition(
+        ingredient.grams,
+        ingredient.calories_per_100g,
+        ingredient.protein_per_100g,
+        ingredient.fat_per_100g,
+        ingredient.carbohydrates_per_100g,
     )
 
 
@@ -130,6 +200,8 @@ def _meal_response(meal: Meal) -> MealResponse:
         "protein": ZERO,
         "fat": ZERO,
         "carbohydrates": ZERO,
+        "ww": ZERO,
+        "wbt": ZERO,
     }
     for ingredient in meal.ingredients:
         values = _ingredient_totals(ingredient)
@@ -144,10 +216,21 @@ def _meal_response(meal: Meal) -> MealResponse:
                 protein_per_100g=ingredient.protein_per_100g,
                 fat_per_100g=ingredient.fat_per_100g,
                 carbohydrates_per_100g=ingredient.carbohydrates_per_100g,
+                mass_source=ingredient.mass_source,
+                nutrition_source=ingredient.nutrition_source,
+                mass_confidence_percent=ingredient.mass_confidence_percent,
+                nutrition_confidence_percent=ingredient.nutrition_confidence_percent,
+                mass_uncertain=ingredient.mass_uncertain,
+                nutrition_uncertain=ingredient.nutrition_uncertain,
+                mass_uncertainty_note=ingredient.mass_uncertainty_note,
+                nutrition_uncertainty_note=ingredient.nutrition_uncertainty_note,
+                label_basis=ingredient.label_basis,
                 calories=values.calories,
                 protein=values.protein,
                 fat=values.fat,
                 carbohydrates=values.carbohydrates,
+                ww=values.ww,
+                wbt=values.wbt,
             )
         )
     return MealResponse(
@@ -196,6 +279,15 @@ def _make_meal(payload: MealInput, user_id: int) -> Meal:
                 protein_per_100g=item.protein_per_100g,
                 fat_per_100g=item.fat_per_100g,
                 carbohydrates_per_100g=item.carbohydrates_per_100g,
+                mass_source=item.mass_source.value,
+                nutrition_source=item.nutrition_source.value,
+                mass_confidence_percent=item.mass_confidence_percent,
+                nutrition_confidence_percent=item.nutrition_confidence_percent,
+                mass_uncertain=item.mass_uncertain,
+                nutrition_uncertain=item.nutrition_uncertain,
+                mass_uncertainty_note=item.mass_uncertainty_note,
+                nutrition_uncertainty_note=item.nutrition_uncertainty_note,
+                label_basis=item.label_basis,
             )
             for item in payload.ingredients
         ],
@@ -219,10 +311,34 @@ def list_meals(
     meal_responses = [_meal_response(meal) for meal in meals]
     totals = {
         key: sum((getattr(meal.totals, key) for meal in meal_responses), ZERO)
-        for key in ("calories", "protein", "fat", "carbohydrates")
+        for key in ("calories", "protein", "fat", "carbohydrates", "ww", "wbt")
     }
     return DayResponse(
         date=selected_date, meals=meal_responses, totals=NutritionTotals(**totals)
+    )
+
+
+@router.post("/calculate", response_model=CalculationResponse)
+def calculate_draft(
+    payload: CalculationRequest,
+    _current_user: User = Depends(get_current_user),
+) -> CalculationResponse:
+    ingredient_totals = [
+        calculate_nutrition(
+            ingredient.grams,
+            ingredient.calories_per_100g,
+            ingredient.protein_per_100g,
+            ingredient.fat_per_100g,
+            ingredient.carbohydrates_per_100g,
+        )
+        for ingredient in payload.ingredients
+    ]
+    totals = {
+        key: sum((getattr(item, key) for item in ingredient_totals), ZERO)
+        for key in ("calories", "protein", "fat", "carbohydrates", "ww", "wbt")
+    }
+    return CalculationResponse(
+        ingredients=ingredient_totals, totals=NutritionTotals(**totals)
     )
 
 
@@ -269,6 +385,15 @@ def update_meal(
             protein_per_100g=item.protein_per_100g,
             fat_per_100g=item.fat_per_100g,
             carbohydrates_per_100g=item.carbohydrates_per_100g,
+            mass_source=item.mass_source.value,
+            nutrition_source=item.nutrition_source.value,
+            mass_confidence_percent=item.mass_confidence_percent,
+            nutrition_confidence_percent=item.nutrition_confidence_percent,
+            mass_uncertain=item.mass_uncertain,
+            nutrition_uncertain=item.nutrition_uncertain,
+            mass_uncertainty_note=item.mass_uncertainty_note,
+            nutrition_uncertainty_note=item.nutrition_uncertainty_note,
+            label_basis=item.label_basis,
         )
         for item in payload.ingredients
     ]

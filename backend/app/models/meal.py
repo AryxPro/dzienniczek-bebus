@@ -1,7 +1,16 @@
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import Date, DateTime, ForeignKey, Index, Integer, String, text
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -53,4 +62,27 @@ class Ingredient(Base):
     carbohydrates_per_100g: Mapped[Decimal] = mapped_column(
         DecimalString(), nullable=False
     )
+    mass_source: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="user", server_default=text("'user'")
+    )
+    nutrition_source: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="user", server_default=text("'user'")
+    )
+    mass_confidence_percent: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=100, server_default=text("100")
+    )
+    nutrition_confidence_percent: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=100, server_default=text("100")
+    )
+    mass_uncertain: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("0")
+    )
+    nutrition_uncertain: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("0")
+    )
+    mass_uncertainty_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    nutrition_uncertainty_note: Mapped[str | None] = mapped_column(
+        String(500), nullable=True
+    )
+    label_basis: Mapped[str | None] = mapped_column(String(32), nullable=True)
     meal: Mapped[Meal] = relationship(back_populates="ingredients")

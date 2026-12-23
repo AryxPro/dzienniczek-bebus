@@ -76,6 +76,7 @@ def test_settings(migrated_db_url: str) -> Settings:
         setup_token="test-setup-token-12345",
         database_url=migrated_db_url,
         cookie_secure=True,
+        groq_api_key="",
     )
 
 

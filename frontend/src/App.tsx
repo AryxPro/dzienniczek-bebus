@@ -1,4 +1,5 @@
 import { Dispatch, FormEvent, SetStateAction, useCallback, useEffect, useState } from 'react'
+import MealComposer from './MealComposer'
 
 interface UserInfo {
   id: number
@@ -31,10 +32,21 @@ interface Ingredient {
   protein_per_100g: string
   fat_per_100g: string
   carbohydrates_per_100g: string
+  mass_source: 'user' | 'user_portion_split' | 'ai_estimate'
+  nutrition_source: 'user' | 'label' | 'product_data' | 'ai_estimate'
+  mass_confidence_percent: number
+  nutrition_confidence_percent: number
+  mass_uncertain: boolean
+  nutrition_uncertain: boolean
+  mass_uncertainty_note: string | null
+  nutrition_uncertainty_note: string | null
+  label_basis: string | null
   calories: string
   protein: string
   fat: string
   carbohydrates: string
+  ww: string
+  wbt: string
 }
 
 interface Meal {
@@ -51,6 +63,8 @@ interface Nutrition {
   protein: string
   fat: string
   carbohydrates: string
+  ww: string
+  wbt: string
 }
 
 interface DayData {
@@ -122,22 +136,26 @@ function mealKindLabel(kind: Meal['kind']): string {
   return MEAL_KINDS.find(([value]) => value === kind)?.[1] ?? kind
 }
 
+function nutritionSourceLabel(source: Ingredient['nutrition_source']): string {
+  if (source === 'label') return 'Etykieta'
+  if (source === 'product_data') return 'Dane produktu'
+  if (source === 'ai_estimate') return 'Szacunek AI'
+  return 'Wpisane przez Ciebie'
+}
+
+function massSourceLabel(source: Ingredient['mass_source']): string {
+  if (source === 'user_portion_split') return 'Masa porcji / podział oszacowany'
+  if (source === 'ai_estimate') return 'Masa oszacowana przez AI'
+  return 'Masa podana przez Ciebie'
+}
+
 async function readError(response: Response): Promise<string> {
   const body = (await response.json().catch(() => null)) as { detail?: string } | null
   return body?.detail ?? 'Wystąpił błąd. Spróbuj ponownie.'
 }
 
 function nutritionLine(values: Nutrition): string {
-  return `${formatValue(values.calories)} kcal · B ${formatValue(values.protein)} g · T ${formatValue(values.fat)} g · W ${formatValue(values.carbohydrates)} g`
-}
-
-function initialDraft(date: string): MealDraft {
-  return {
-    name: '',
-    kind: 'sniadanie',
-    meal_date: date,
-    ingredients: [emptyIngredient()],
-  }
+  return `${formatValue(values.calories)} kcal · B ${formatValue(values.protein)} g · T ${formatValue(values.fat)} g · W ${formatValue(values.carbohydrates)} g · WW ${formatValue(values.ww)} · WBT ${formatValue(values.wbt)}`
 }
 
 export default function App() {
@@ -151,6 +169,7 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState(localDate())
   const [form, setForm] = useState<MealDraft | null>(null)
   const [editingId, setEditingId] = useState<number | null>(null)
+  const [composerOpen, setComposerOpen] = useState(false)
 
   const loadSession = async () => {
     setView({ kind: 'loading' })
@@ -262,6 +281,7 @@ export default function App() {
       if (!response.ok) throw new Error(await readError(response))
       setDay(null)
       setForm(null)
+      setComposerOpen(false)
       setView({ kind: 'login' })
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Błąd podczas wylogowywania.')
@@ -272,11 +292,13 @@ export default function App() {
 
   const openNewMeal = () => {
     setEditingId(null)
-    setForm(initialDraft(selectedDate))
+    setForm(null)
+    setComposerOpen(true)
     setError(null)
   }
 
   const openEditMeal = (meal: Meal) => {
+    setComposerOpen(false)
     setEditingId(meal.id)
     setForm({
       name: meal.name,
@@ -344,15 +366,20 @@ export default function App() {
       : view.kind === 'authenticated'
         ? selectedDate === localDate() ? 'Dzisiaj' : 'Historia'
         : 'Logowanie'
+  const pageTitle = form
+    ? editingId === null ? 'Nowy posiłek' : 'Edytuj posiłek'
+    : composerOpen
+      ? 'Dodaj posiłek'
+      : heading
 
   return (
     <main className="app-shell">
       <header className="topbar">
         <div>
           <p className="eyebrow">Dzienniczek Bebuś</p>
-          <h1>{form ? (editingId === null ? 'Nowy posiłek' : 'Edytuj posiłek') : heading}</h1>
+          <h1>{pageTitle}</h1>
         </div>
-        {view.kind === 'authenticated' && !form && (
+        {view.kind === 'authenticated' && !form && !composerOpen && (
           <button className="button button-quiet topbar-logout" onClick={() => void handleLogout()} disabled={submitting}>
             Wyloguj
           </button>
@@ -361,6 +388,17 @@ export default function App() {
 
       <section className="page-content">
         {view.kind === 'loading' && <p className="muted">Sprawdzanie sesji…</p>}
+
+        {view.kind === 'authenticated' && composerOpen && !form && (
+          <MealComposer
+            selectedDate={selectedDate}
+            onCancel={() => setComposerOpen(false)}
+            onSaved={async (date) => {
+              setComposerOpen(false)
+              await loadDay(date)
+            }}
+          />
+        )}
 
         {view.kind === 'authenticated' && form && (
           <form className="meal-form" onSubmit={(event) => void saveMeal(event)}>
@@ -511,6 +549,8 @@ export default function App() {
                 <Macro label="Białko" value={day?.totals.protein ?? '0'} />
                 <Macro label="Tłuszcze" value={day?.totals.fat ?? '0'} />
                 <Macro label="Węglowodany" value={day?.totals.carbohydrates ?? '0'} />
+                <Macro label="WW" value={day?.totals.ww ?? '0'} unit="WW" />
+                <Macro label="WBT" value={day?.totals.wbt ?? '0'} unit="WBT" />
               </div>
             </section>
 
@@ -541,8 +581,22 @@ export default function App() {
                       <ul>
                         {meal.ingredients.map((ingredient) => (
                           <li key={ingredient.id}>
-                            <span>{ingredient.name} · {formatValue(ingredient.grams, 3)} g</span>
-                            <span>{formatValue(ingredient.calories)} kcal</span>
+                            <div>
+                              <strong>{ingredient.name} · {formatValue(ingredient.grams, 3)} g</strong>
+                              <p>{nutritionLine(ingredient)}</p>
+                              <small className="source-note">
+                                {massSourceLabel(ingredient.mass_source)} · {nutritionSourceLabel(ingredient.nutrition_source)}
+                                {ingredient.mass_uncertain || ingredient.nutrition_uncertain
+                                  ? ' · niepewny szacunek'
+                                  : ''}
+                              </small>
+                              {ingredient.mass_uncertainty_note && (
+                                <small className="source-note">{ingredient.mass_uncertainty_note}</small>
+                              )}
+                              {ingredient.nutrition_uncertainty_note && (
+                                <small className="source-note">{ingredient.nutrition_uncertainty_note}</small>
+                              )}
+                            </div>
                           </li>
                         ))}
                       </ul>
@@ -641,11 +695,11 @@ function updateIngredient<K extends keyof IngredientDraft>(
   })
 }
 
-function Macro({ label, value }: { label: string; value: string | number }) {
+function Macro({ label, value, unit = 'g' }: { label: string; value: string | number; unit?: string }) {
   return (
     <div className="macro">
       <span>{label}</span>
-      <strong className="tabular-nums">{formatValue(value)} g</strong>
+      <strong className="tabular-nums">{formatValue(value)} {unit}</strong>
     </div>
   )
 }

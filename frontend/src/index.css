@@ -46,7 +46,8 @@ body {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
 }
 
@@ -146,7 +147,8 @@ button:disabled {
 }
 
 .auth-form,
-.meal-form {
+.meal-form,
+.composer-form {
   display: grid;
   gap: 17px;
 }
@@ -164,7 +166,8 @@ button:disabled {
 }
 
 .field input,
-.field select {
+.field select,
+.field textarea {
   width: 100%;
   min-height: 48px;
   padding: 10px 12px;
@@ -177,6 +180,7 @@ button:disabled {
 
 .field input:focus,
 .field select:focus,
+.field textarea:focus,
 .button:focus-visible,
 .meal-details summary:focus-visible {
   outline: 2px solid var(--color-text-muted);
@@ -325,12 +329,19 @@ button:disabled {
 
 .meal-details li {
   min-height: 34px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  padding: 8px 0;
   border-top: 1px solid var(--color-border);
   font-size: 13px;
+}
+
+.meal-details li p {
+  margin: 5px 0;
+  color: var(--color-text-muted);
+}
+
+.meal-details li small {
+  display: block;
+  line-height: 1.5;
 }
 
 .meal-actions {
@@ -426,6 +437,190 @@ button:disabled {
   font-weight: 500;
 }
 
+.meal-composer {
+  display: grid;
+  gap: 18px;
+}
+
+.meal-composer > .back-button {
+  justify-self: start;
+}
+
+.composer-form {
+  gap: 17px;
+}
+
+.composer-form .field textarea {
+  min-height: 112px;
+  resize: vertical;
+}
+
+.photo-group,
+.review-ingredient {
+  min-width: 0;
+  margin: 0;
+  padding: 15px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  display: grid;
+  gap: 12px;
+}
+
+.photo-group legend,
+.review-ingredient legend {
+  padding: 0 6px;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.photo-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: start;
+}
+
+.photo-picker input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.photo-picker:has(input:disabled) {
+  opacity: 0.55;
+}
+
+.photo-picker:focus-within {
+  outline: 2px solid var(--color-text-muted);
+  outline-offset: 2px;
+}
+
+.photo-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.photo-list li {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--color-border);
+  padding-top: 8px;
+}
+
+.photo-list img {
+  width: 56px;
+  height: 56px;
+  flex: 0 0 auto;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.photo-list span {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+.checkbox-field {
+  min-height: 48px;
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.checkbox-field input {
+  width: 20px;
+  height: 20px;
+  margin: 2px 0 0;
+  flex: 0 0 auto;
+  accent-color: var(--color-action-bg);
+}
+
+.privacy-confirmation {
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+}
+
+.privacy-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.review-summary {
+  padding: 15px 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.review-total,
+.ingredient-calculation {
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.source-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.source-tag {
+  min-height: 30px;
+  padding: 5px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.source-note {
+  display: block;
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.uncertainty-note,
+.notice-message {
+  margin: 0;
+  color: var(--color-high);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.notice-message {
+  padding: 11px;
+  border: 1px solid var(--color-border);
+}
+
+.remove-ingredient {
+  justify-self: start;
+}
+
+.review-actions {
+  display: grid;
+  gap: 10px;
+}
+
 @media (min-width: 600px) {
   .app-shell {
     padding: 32px 32px 20px;
@@ -444,7 +639,15 @@ button:disabled {
     padding-bottom: 21px;
   }
 
+  .macro-list {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
   .add-meal {
     position: static;
+  }
+
+  .review-actions {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
   }
 }
