@@ -1,15 +1,26 @@
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
+from app.api.auth import router as auth_router
 from app.api.health import router as health_router
 from app.config import get_settings
 
 settings = get_settings()
 
-app = FastAPI(title=settings.app_name)
+
+@asynccontextmanager
+async def lifespan(application: FastAPI):
+    settings_provider = application.dependency_overrides.get(get_settings, get_settings)
+    settings_provider().validate_runtime_secrets()
+    yield
+
+
+app = FastAPI(title=settings.app_name, lifespan=lifespan)
 app.include_router(health_router, prefix="/api")
+app.include_router(auth_router, prefix="/api")
 
 
 def _resolve_static_dir() -> Path | None:
