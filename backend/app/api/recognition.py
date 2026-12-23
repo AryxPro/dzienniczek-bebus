@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 import re
 from typing import Literal
@@ -6,7 +6,7 @@ import unicodedata
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
-from pydantic import BaseModel, field_serializer
+from pydantic import BaseModel, Field, field_serializer
 
 from app.api.deps import get_current_user, require_csrf
 from app.api.meals import (
@@ -103,7 +103,7 @@ class RecognitionIngredient(BaseModel):
 class RecognitionResponse(BaseModel):
     meal_name: str
     meal_date: date
-    meal_time: str
+    meal_time: str = Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     meal_kind: Literal["sniadanie", "drugie_sniadanie", "obiad", "podwieczorek", "kolacja", "przekaska"]
     ingredients: list[RecognitionIngredient]
     label_warning: str | None
@@ -146,6 +146,57 @@ def _parse_meal_date(value: str | None, fallback: date) -> date:
         return date.fromisoformat(value)
     except ValueError:
         return fallback
+
+
+def _resolve_meal_datetime(
+    *,
+    now: datetime,
+    ai_date: date | None,
+    ai_time: str | None,
+    photo_datetime: datetime | None,
+    manual_date: str | None,
+    manual_time: str | None,
+) -> tuple[date, str]:
+    zone = ZoneInfo("Europe/Warsaw")
+    local_now = now.astimezone(zone)
+    photo_local = None
+    if photo_datetime is not None:
+        photo_local = (
+            photo_datetime.replace(tzinfo=zone)
+            if photo_datetime.tzinfo is None
+            else photo_datetime.astimezone(zone)
+        )
+        if photo_local > local_now:
+            photo_local = None
+
+    ai_candidate_date = ai_date or local_now.date()
+    ai_candidate_time = ai_time or local_now.strftime("%H:%M")
+    if datetime.combine(
+        ai_candidate_date,
+        time.fromisoformat(ai_candidate_time),
+        tzinfo=zone,
+    ) > local_now:
+        ai_date = None
+        ai_time = None
+
+    if manual_date:
+        try:
+            resolved_date = date.fromisoformat(manual_date)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Nieprawidłowa data posiłku.") from exc
+    else:
+        resolved_date = ai_date or (photo_local.date() if photo_local else local_now.date())
+
+    if manual_time:
+        if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", manual_time):
+            raise HTTPException(status_code=422, detail="Nieprawidłowa godzina posiłku.")
+        resolved_time = manual_time
+    else:
+        resolved_time = ai_time or (
+            photo_local.strftime("%H:%M") if photo_local else local_now.strftime("%H:%M")
+        )
+
+    return resolved_date, resolved_time
 
 
 def _normalized_words(value: str) -> set[str]:
@@ -365,7 +416,7 @@ def recognize_meal(
     user_weight_g: Decimal | None = Form(default=None),
     photo_shows_partial: bool = Form(default=False),
     privacy_confirmed: bool = Form(default=False),
-    current_time: str = Form(default=""),
+    photo_datetime: datetime | None = Form(default=None),
     manual_meal_date: str | None = Form(default=None),
     manual_meal_time: str | None = Form(default=None),
     manual_meal_kind: str | None = Form(default=None),
@@ -402,6 +453,11 @@ def recognize_meal(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail=f"Można dodać maksymalnie {MAX_IMAGE_COUNT} zdjęcia.",
         )
+    if photo_datetime is not None and not meal_images:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Czas zdjęcia można podać tylko dla zdjęcia posiłku.",
+        )
     if not cleaned_description and not meal_images and not label_images:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -435,12 +491,11 @@ def recognize_meal(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from exc
 
+    now = datetime.now(ZoneInfo("Europe/Warsaw"))
     try:
-        groq_description = cleaned_description
-        if current_time:
-            groq_description = (
-                f"{cleaned_description}\nAktualny czas Europe/Warsaw: {current_time}"
-            )
+        groq_description = (
+            f"{cleaned_description}\nAktualny czas Europe/Warsaw: {now.isoformat(timespec='minutes')}"
+        )
         proposal = recognize_with_groq(
             settings,
             groq_description,
@@ -575,29 +630,13 @@ def recognize_meal(
             "Etykieta jest nieczytelna. Dodaj wyraźniejsze zdjęcie lub uzupełnij wartości ręcznie."
         )
 
-    try:
-        now = datetime.now(ZoneInfo("Europe/Warsaw"))
-        if current_time:
-            parsed_current = datetime.fromisoformat(current_time)
-            if parsed_current.tzinfo is None:
-                parsed_current = parsed_current.replace(tzinfo=ZoneInfo("Europe/Warsaw"))
-            now = parsed_current.astimezone(ZoneInfo("Europe/Warsaw"))
-    except (ValueError, TypeError):
-        now = datetime.now(ZoneInfo("Europe/Warsaw"))
-
-    if manual_meal_date:
-        try:
-            resolved_date = date.fromisoformat(manual_meal_date)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail="Nieprawidłowa data posiłku.") from exc
-    else:
-        resolved_date = _parse_meal_date(proposal.meal_date, now.date())
-
-    if manual_meal_time and not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", manual_meal_time):
-        raise HTTPException(status_code=422, detail="Nieprawidłowa godzina posiłku.")
-    resolved_time = _parse_meal_time(
-        manual_meal_time or proposal.meal_time,
-        now.strftime("%H:%M"),
+    resolved_date, resolved_time = _resolve_meal_datetime(
+        now=now,
+        ai_date=proposal.meal_date,
+        ai_time=proposal.meal_time,
+        photo_datetime=photo_datetime,
+        manual_date=manual_meal_date,
+        manual_time=manual_meal_time,
     )
 
     if manual_meal_kind:

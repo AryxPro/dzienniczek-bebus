@@ -10,6 +10,9 @@ import '@fontsource/instrument-sans/latin-700.css'
 import '@fontsource/instrument-sans/latin-ext-700.css'
 import './index.css'
 import App from './App'
+import { registerServiceWorker } from './serviceWorkerUpdates'
+
+registerServiceWorker()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

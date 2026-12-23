@@ -70,10 +70,10 @@ interface PhotoDraft {
   id: number
   file: File
   previewUrl: string
+  mealDateTime: string | null
 }
 
 interface Props {
-  selectedDate: string
   onCancel: () => void
   onSaved: (date: string) => Promise<void>
 }
@@ -81,6 +81,128 @@ interface Props {
 const MAX_PHOTOS = 3
 const MAX_ORIGINAL_FILE_SIZE = 20 * 1024 * 1024
 const MAX_COMPRESSED_FILE_SIZE = 3 * 1024 * 1024
+
+function localDateTimeInWarsaw(date: Date): string {
+  const parts = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Europe/Warsaw',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date)
+  return parts.replace(' ', 'T')
+}
+
+function mealDateLabel(value: string): string {
+  if (value === localDateTimeInWarsaw(new Date()).slice(0, 10)) return 'Dziś'
+  return new Intl.DateTimeFormat('pl-PL', {
+    day: 'numeric',
+    month: 'short',
+  }).format(new Date(`${value}T12:00:00`))
+}
+
+function isNotFutureDateTime(value: string): boolean {
+  return value <= localDateTimeInWarsaw(new Date())
+}
+
+function readExifDateTime(bytes: Uint8Array): string | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (view.byteLength < 4 || view.getUint16(0) !== 0xffd8) return null
+
+  let offset = 2
+  while (offset + 4 <= view.byteLength) {
+    if (view.getUint8(offset) !== 0xff) return null
+    const marker = view.getUint8(offset + 1)
+    const segmentLength = view.getUint16(offset + 2)
+    if (segmentLength < 2 || offset + 2 + segmentLength > view.byteLength) return null
+
+    const payload = offset + 4
+    if (
+      marker === 0xe1 &&
+      segmentLength >= 8 &&
+      view.getUint32(payload) === 0x45786966 &&
+      view.getUint16(payload + 4) === 0
+    ) {
+      return readExifTiffDateTime(view, payload + 6)
+    }
+    if (marker === 0xda || marker === 0xd9) return null
+    offset += 2 + segmentLength
+  }
+  return null
+}
+
+function readExifTiffDateTime(view: DataView, tiffOffset: number): string | null {
+  if (tiffOffset + 8 > view.byteLength) return null
+  const byteOrder = view.getUint16(tiffOffset)
+  const littleEndian = byteOrder === 0x4949
+  if (!littleEndian && byteOrder !== 0x4d4d) return null
+  if (view.getUint16(tiffOffset + 2, littleEndian) !== 42) return null
+
+  const ifdOffset = tiffOffset + view.getUint32(tiffOffset + 4, littleEndian)
+  const exifIfdOffset = findExifTagOffset(view, tiffOffset, ifdOffset, 0x8769, littleEndian)
+  if (exifIfdOffset === null) return null
+  const dateValueOffset = findExifTagOffset(view, tiffOffset, exifIfdOffset, 0x9003, littleEndian)
+  if (dateValueOffset === null || dateValueOffset + 19 > view.byteLength) return null
+
+  const value = String.fromCharCode(...new Uint8Array(view.buffer, view.byteOffset + dateValueOffset, 19))
+  const match = /^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(value)
+  if (!match) return null
+  const [, year, month, day, hour, minute, second] = match
+  const date = `${year}-${month}-${day}`
+  const dateTime = `${date}T${hour}:${minute}`
+  const parsed = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second)))
+  if (
+    parsed.getUTCFullYear() !== Number(year) ||
+    parsed.getUTCMonth() !== Number(month) - 1 ||
+    parsed.getUTCDate() !== Number(day) ||
+    Number(hour) > 23 ||
+    Number(minute) > 59 ||
+    Number(second) > 59
+  ) return null
+  return isNotFutureDateTime(dateTime) ? dateTime : null
+}
+
+function findExifTagOffset(
+  view: DataView,
+  tiffOffset: number,
+  ifdOffset: number,
+  wantedTag: number,
+  littleEndian: boolean,
+): number | null {
+  if (ifdOffset + 2 > view.byteLength) return null
+  const entryCount = view.getUint16(ifdOffset, littleEndian)
+  for (let index = 0; index < entryCount; index += 1) {
+    const entryOffset = ifdOffset + 2 + index * 12
+    if (entryOffset + 12 > view.byteLength) return null
+    if (view.getUint16(entryOffset, littleEndian) !== wantedTag) continue
+    const valueType = view.getUint16(entryOffset + 2, littleEndian)
+    const valueCount = view.getUint32(entryOffset + 4, littleEndian)
+    if (wantedTag === 0x8769 && valueType === 4 && valueCount === 1) {
+      return tiffOffset + view.getUint32(entryOffset + 8, littleEndian)
+    }
+    if (wantedTag === 0x9003 && valueType === 2 && valueCount >= 19) {
+      const valueOffset = valueCount <= 4
+        ? entryOffset + 8
+        : tiffOffset + view.getUint32(entryOffset + 8, littleEndian)
+      return valueOffset
+    }
+  }
+  return null
+}
+
+async function mealPhotoDateTime(file: File, fromGallery: boolean): Promise<string | null> {
+  try {
+    const exifDateTime = readExifDateTime(new Uint8Array(await file.arrayBuffer()))
+    if (exifDateTime) return exifDateTime
+  } catch {
+    // A damaged or unsupported EXIF block must not block adding the photo.
+  }
+  if (!fromGallery) return null
+  const modified = localDateTimeInWarsaw(new Date(file.lastModified))
+  return isNotFutureDateTime(modified) ? modified : null
+}
 
 const nutritionSourceLabels: Record<NutritionSource, string> = {
   label: 'Z etykiety',
@@ -198,11 +320,11 @@ function isNumericInput(value: string, positive: boolean): boolean {
   return Number.isFinite(number) && (positive ? number > 0 : number >= 0)
 }
 
-export default function MealComposer({ selectedDate, onCancel, onSaved }: Props) {
+export default function MealComposer({ onCancel, onSaved }: Props) {
   const [step, setStep] = useState<'describe' | 'manual' | 'review'>('describe')
   const [mealName, setMealName] = useState('')
   const [kind, setKind] = useState<MealKind>('sniadanie')
-  const [mealDate, setMealDate] = useState(selectedDate)
+  const [mealDate, setMealDate] = useState(() => localDateTimeInWarsaw(new Date()).slice(0, 10))
   const [mealTime, setMealTime] = useState(() => {
     const now = new Date()
     const parts = new Intl.DateTimeFormat('en-GB', {
@@ -252,6 +374,7 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
   const addPhotos = async (
     event: ChangeEvent<HTMLInputElement>,
     purpose: 'meal' | 'label',
+    fromGallery: boolean,
   ) => {
     const selected = Array.from(event.target.files ?? [])
     event.target.value = ''
@@ -265,12 +388,29 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
     try {
       const prepared: PhotoDraft[] = []
       for (const original of selected) {
+        const capturedAt = purpose === 'meal'
+          ? await mealPhotoDateTime(original, fromGallery)
+          : null
         const file = await preparePhoto(original)
         const previewUrl = URL.createObjectURL(file)
         previewUrls.current.add(previewUrl)
-        prepared.push({ id: nextPhotoId.current++, file, previewUrl })
+        prepared.push({
+          id: nextPhotoId.current++,
+          file,
+          previewUrl,
+          mealDateTime: capturedAt,
+        })
       }
-      if (purpose === 'meal') setMealPhotos((current) => [...current, ...prepared])
+      if (purpose === 'meal') {
+        const photoDateTime = [...mealPhotos, ...prepared]
+          .find((photo) => photo.mealDateTime)?.mealDateTime
+        setMealPhotos((current) => [...current, ...prepared])
+        if (photoDateTime) {
+          const [date, time] = photoDateTime.split('T')
+          if (!manualDate) setMealDate(date)
+          if (!manualTime) setMealTime(time)
+        }
+      }
       else setLabelPhotos((current) => [...current, ...prepared])
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Nie udało się przygotować zdjęcia.')
@@ -282,8 +422,20 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
   const removePhoto = (photo: PhotoDraft, purpose: 'meal' | 'label') => {
     URL.revokeObjectURL(photo.previewUrl)
     previewUrls.current.delete(photo.previewUrl)
-    if (purpose === 'meal') setMealPhotos((current) => current.filter(({ id }) => id !== photo.id))
-    else setLabelPhotos((current) => current.filter(({ id }) => id !== photo.id))
+    if (purpose === 'meal') {
+      const remaining = mealPhotos.filter(({ id }) => id !== photo.id)
+      setMealPhotos(remaining)
+      const photoDateTime = remaining.find((item) => item.mealDateTime)?.mealDateTime
+      if (photoDateTime) {
+        const [date, time] = photoDateTime.split('T')
+        if (!manualDate) setMealDate(date)
+        if (!manualTime) setMealTime(time)
+      } else {
+        const now = localDateTimeInWarsaw(new Date())
+        if (!manualDate) setMealDate(now.slice(0, 10))
+        if (!manualTime) setMealTime(now.slice(11, 16))
+      }
+    } else setLabelPhotos((current) => current.filter(({ id }) => id !== photo.id))
     setPrivacyConfirmed(false)
   }
 
@@ -297,16 +449,8 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
       body.append('description', description)
       body.append('photo_shows_partial', String(partialPhoto))
       body.append('privacy_confirmed', String(privacyConfirmed))
-      const now = new Intl.DateTimeFormat('sv-SE', {
-        timeZone: 'Europe/Warsaw',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      }).format(new Date()).replace(' ', 'T')
-      body.append('current_time', now)
+      const photoDateTime = mealPhotos.find((photo) => photo.mealDateTime)?.mealDateTime
+      if (photoDateTime) body.append('photo_datetime', photoDateTime)
       if (manualDate) body.append('manual_meal_date', mealDate)
       if (manualTime) body.append('manual_meal_time', mealTime)
       if (manualKind) body.append('manual_meal_kind', kind)
@@ -436,7 +580,7 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
           'X-CSRF-Token': getCookie('bebus_csrf') ?? '',
         },
         body: JSON.stringify({
-          name: description.trim() || mealName.trim() || 'Posiłek',
+          name: mealName.trim() || (step === 'manual' ? description.trim().slice(0, 120) : 'Posiłek'),
           kind,
           meal_date: mealDate,
           meal_time: mealTime,
@@ -487,18 +631,18 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
       {step === 'describe' ? (
         <form className="composer-form" onSubmit={(event) => void recognize(event)}>
           <label className="field meal-description-field">
-            <span>Co jadłeś?</span>
+            <span>Co jesz?</span>
             <textarea
               maxLength={1500}
               rows={3}
               value={description}
               onChange={(event) => setDescription(event.target.value)}
-              placeholder="np. wczoraj o 19 dwie kanapki z serem"
+              placeholder="Napisz choćby mniej więcej"
             />
           </label>
           <div className="meal-chips">
             <label className="chip">
-              <span>{mealDate === selectedDate ? 'Dziś' : mealDate} {mealTime}</span>
+              <span>{mealDateLabel(mealDate)}, {mealTime}</span>
               <input type="datetime-local" value={`${mealDate}T${mealTime}`} onChange={(event) => {
                 if (!event.target.value) return
                 const [date, time] = event.target.value.split('T')
@@ -519,31 +663,17 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
             </label>
           </div>
 
-          <div className="photo-actions">
-            <label className="photo-action">
-              <span className="photo-icon" aria-hidden="true">□</span>
-              <span>Zdjęcie posiłku</span>
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                multiple
-                disabled={preparingPhotos || photoCount >= MAX_PHOTOS}
-                onChange={(event) => void addPhotos(event, 'meal')}
-              />
-            </label>
-            <label className="photo-action">
-              <span className="photo-icon" aria-hidden="true">≡</span>
-              <span>Zdjęcie etykiety</span>
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                multiple
-                disabled={preparingPhotos || photoCount >= MAX_PHOTOS}
-                onChange={(event) => void addPhotos(event, 'label')}
-              />
-            </label>
+          <div className="photo-pickers">
+            <div className="photo-picker-row">
+              <span className="photo-row-title">Posiłek</span>
+              <PhotoPicker purpose="meal" source="camera" disabled={preparingPhotos || photoCount >= MAX_PHOTOS} onPick={addPhotos} />
+              <PhotoPicker purpose="meal" source="gallery" disabled={preparingPhotos || photoCount >= MAX_PHOTOS} onPick={addPhotos} />
+            </div>
+            <div className="photo-picker-row">
+              <span className="photo-row-title">Etykieta</span>
+              <PhotoPicker purpose="label" source="camera" disabled={preparingPhotos || photoCount >= MAX_PHOTOS} onPick={addPhotos} />
+              <PhotoPicker purpose="label" source="gallery" disabled={preparingPhotos || photoCount >= MAX_PHOTOS} onPick={addPhotos} />
+            </div>
           </div>
           <PhotoList photos={[...mealPhotos, ...labelPhotos]} onRemove={(photo) => {
             if (mealPhotos.includes(photo)) removePhoto(photo, 'meal')
@@ -570,14 +700,13 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
               />
               <span>
                 Potwierdzam, że zdjęcia nie zawierają danych osobowych ani medycznych.
-                Zdjęcia są zmniejszane i pozbawiane metadanych przed analizą w Groq.
+                Zdjęcia są pozbawiane EXIF; czas wykonania może ustawić posiłek.
               </span>
             </label>
           )}
 
           <p className="muted privacy-note">
-            Do Groq trafiają tylko opis jedzenia i wybrane zdjęcia. Nie wpisuj danych medycznych;
-            daty, rodzaju posiłku ani danych logowania nie wysyłamy.
+            Do Groq trafia opis jedzenia, aktualny czas i wybrane zdjęcia bez EXIF.
           </p>
           {error && <p role="alert" className="error-message">{error}</p>}
           {preparingPhotos && <p className="muted">Zmniejszanie zdjęć i usuwanie metadanych…</p>}
@@ -614,7 +743,7 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
           </label>
           <div className="meal-chips">
             <label className="chip">
-              <span>{mealDate} {mealTime}</span>
+              <span>{mealDateLabel(mealDate)}, {mealTime}</span>
               <input type="datetime-local" value={`${mealDate}T${mealTime}`} onChange={(event) => {
                 if (!event.target.value) return
                 const [date, time] = event.target.value.split('T')
@@ -673,7 +802,7 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
           <p className="eyebrow">Sprawdź propozycję. Nic nie zapisze się bez zatwierdzenia.</p>
           <div className="meal-chips">
             <label className="chip">
-              <span>{mealDate} {mealTime}</span>
+              <span>{mealDateLabel(mealDate)}, {mealTime}</span>
               <input type="datetime-local" value={`${mealDate}T${mealTime}`} onChange={(event) => {
                 if (!event.target.value) return
                 const [date, time] = event.target.value.split('T')
@@ -840,6 +969,49 @@ export default function MealComposer({ selectedDate, onCancel, onSaved }: Props)
         </form>
       )}
     </div>
+  )
+}
+
+function PhotoPicker({
+  purpose,
+  source,
+  disabled,
+  onPick,
+}: {
+  purpose: 'meal' | 'label'
+  source: 'camera' | 'gallery'
+  disabled: boolean
+  onPick: (
+    event: ChangeEvent<HTMLInputElement>,
+    purpose: 'meal' | 'label',
+    fromGallery: boolean,
+  ) => Promise<void>
+}) {
+  const label = source === 'camera' ? 'Aparat' : 'Galeria'
+  return (
+    <label className="photo-picker-button">
+      {source === 'camera' ? (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 7h3l1.5-2h7L17 7h3v12H4z" />
+          <circle cx="12" cy="13" r="3.5" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <circle cx="9" cy="10" r="1.5" />
+          <path d="m4 18 5-5 3 3 3-4 5 6" />
+        </svg>
+      )}
+      <span>{label}</span>
+      <input
+        type="file"
+        accept="image/*"
+        {...(source === 'camera' ? { capture: 'environment' as const } : {})}
+        multiple
+        disabled={disabled}
+        onChange={(event) => void onPick(event, purpose, source === 'gallery')}
+      />
+    </label>
   )
 }
 

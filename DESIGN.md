@@ -60,7 +60,9 @@ Motyw automatycznie dostosowuje się do preferencji systemu (`prefers-color-sche
 ## 6. Układ mobilny
 
 - Główny ekran może mieć tylko dolny pasek: „Dziś”, duży centralny przycisk „+” i „Kalendarz”.
-- Ekran dodawania ma być zwięzły i przewidywalny na telefonach 360×800. Jedno główne pole tekstowe opisuje posiłek; zdjęcia i etykiety są dwoma krótkimi akcjami z miniaturami.
+- Ekran dodawania ma być zwięzły i przewidywalny na telefonach 360×800. Jedno główne pole tekstowe opisuje posiłek; wybór zdjęć to dwa wiersze (Posiłek i Etykieta), każdy z osobnymi akcjami Aparat i Galeria oraz miniaturami.
 - Datę, godzinę i rodzaj posiłku pokazujemy jako klikalne chipy. Chip ma co najmniej 48 px wysokości i nadpisuje dane wywnioskowane przez AI.
+- Każda akcja dotykowa, w tym Aparat/Galeria, ma co najmniej 48 px wysokości. Wejście galerii nie może mieć atrybutu `capture`.
+- Z EXIF zdjęcia posiłku odczytujemy wyłącznie czas wykonania; pozostałe metadane są usuwane przed wysłaniem.
 - Dzień pokazujemy jako dużą liczbę kalorii, czytelne B/T/W oraz mniejsze WW/WBT. Posiłki ustawiamy na osi czasu z widoczną godziną.
 - Kalendarz miesięczny ma tydzień zaczynający się od poniedziałku i polskie nazwy miesięcy. Dni z wpisami mają pojedynczą kropkę.

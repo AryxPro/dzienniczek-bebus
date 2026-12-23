@@ -413,3 +413,68 @@ def test_meal_time_and_kind_parsing() -> None:
     assert recognition_api._parse_meal_date("invalid", date(2026, 12, 23)) == date(2026, 12, 23)
     assert recognition_api._kind_from_time("08:30") == "sniadanie"
     assert recognition_api._kind_from_time("19:30") == "kolacja"
+
+
+def test_meal_datetime_priority_and_future_photo_is_ignored() -> None:
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    now = datetime(2026, 12, 23, 15, 0, tzinfo=ZoneInfo("Europe/Warsaw"))
+    photo = datetime(2026, 12, 22, 19, 30)
+    assert recognition_api._resolve_meal_datetime(
+        now=now,
+        ai_date=date(2026, 12, 21),
+        ai_time="18:00",
+        photo_datetime=photo,
+        manual_date=None,
+        manual_time=None,
+    ) == (date(2026, 12, 21), "18:00")
+
+    assert recognition_api._resolve_meal_datetime(
+        now=now,
+        ai_date=None,
+        ai_time=None,
+        photo_datetime=photo,
+        manual_date=None,
+        manual_time=None,
+    ) == (date(2026, 12, 22), "19:30")
+
+    assert recognition_api._resolve_meal_datetime(
+        now=now,
+        ai_date=None,
+        ai_time=None,
+        photo_datetime=datetime(2026, 12, 24, 19, 30),
+        manual_date="2026-12-20",
+        manual_time="08:15",
+    ) == (date(2026, 12, 20), "08:15")
+
+    assert recognition_api._resolve_meal_datetime(
+        now=now,
+        ai_date=None,
+        ai_time=None,
+        photo_datetime=datetime(2026, 12, 24, 19, 30),
+        manual_date=None,
+        manual_time=None,
+    ) == (now.date(), "15:00")
+
+
+def test_label_photo_cannot_supply_meal_datetime(
+    api_client: TestClient, monkeypatch
+) -> None:
+    csrf = log_in(api_client)
+    monkeypatch.setattr(
+        recognition_api,
+        "recognize_with_groq",
+        lambda *args: (_ for _ in ()).throw(AssertionError("Groq must not be called")),
+    )
+    response = api_client.post(
+        "/api/meals/recognize",
+        data={
+            "description": "jogurt",
+            "privacy_confirmed": "true",
+            "photo_datetime": "2026-12-23T10:00",
+        },
+        files=[("label_images", ("label.jpg", make_label_photo(), "image/jpeg"))],
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert response.status_code == 422

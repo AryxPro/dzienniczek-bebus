@@ -1,5 +1,6 @@
 import { Dispatch, FormEvent, SetStateAction, useCallback, useEffect, useState } from 'react'
 import MealComposer from './MealComposer'
+import { setHasUnsavedForm } from './serviceWorkerUpdates'
 
 interface UserInfo {
   id: number
@@ -208,6 +209,10 @@ export default function App() {
   }, [view.kind, selectedDate, day === null, loadDay])
 
   useEffect(() => {
+    setHasUnsavedForm(composerOpen || form !== null)
+  }, [composerOpen, form])
+
+  useEffect(() => {
     if (view.kind !== 'authenticated' || activeTab !== 'calendar') return
     void (async () => {
       try {
@@ -394,7 +399,6 @@ export default function App() {
 
         {view.kind === 'authenticated' && composerOpen && !form && (
           <MealComposer
-            selectedDate={selectedDate}
             onCancel={() => setComposerOpen(false)}
             onSaved={async (date) => {
               setComposerOpen(false)
@@ -664,7 +668,7 @@ export default function App() {
           </form>
         )}
       </section>
-      {view.kind === 'authenticated' && !form && (
+      {view.kind === 'authenticated' && !form && !composerOpen && (
         <nav className="bottom-nav" aria-label="Nawigacja główna">
           <button
             type="button"

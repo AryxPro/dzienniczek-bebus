@@ -1,4 +1,5 @@
 import base64
+from datetime import date
 from decimal import Decimal
 import json
 from typing import Literal
@@ -50,9 +51,18 @@ class AIProposal(BaseModel):
     )
     label_readable: bool | None = None
     label_warning: str | None = Field(default=None, max_length=500)
-    meal_date: str | None = None
-    meal_time: str | None = None
-    meal_kind: Literal["sniadanie", "drugie_sniadanie", "obiad", "podwieczorek", "kolacja", "przekaska"] | None = None
+    meal_date: date | None = None
+    meal_time: str | None = Field(
+        default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$"
+    )
+    meal_kind: Literal[
+        "sniadanie",
+        "drugie_sniadanie",
+        "obiad",
+        "podwieczorek",
+        "kolacja",
+        "przekaska",
+    ] | None = None
 
 
 class GroqRecognitionError(Exception):
@@ -119,18 +129,20 @@ def _user_prompt(
 Rozpoznaj wszystkie opisane i widoczne składniki posiłku.
 
 Opis użytkownika: {description or "(brak opisu tekstowego)"}
-Aktualny czas Europe/Warsaw: {current_time or "ustal z bieżącą datą i godziną serwera"}
+Aktualny czas Europe/Warsaw: {current_time or "nie podano"}
 {weight_instructions}
 {partial_instructions}
 {label_instructions}
 
 Zasady:
 - Jeżeli opis zawiera datę lub godzinę, zinterpretuuj ją względem aktualnego czasu
-  Europe/Warsaw. Nie zmieniaj daty ani godziny, gdy użytkownik ich nie podał.
+  Europe/Warsaw. Zwróć null dla daty lub godziny, których użytkownik nie podał;
+  aplikacja wybierze wtedy czas z fotografii lub bieżący.
+- Nie zwracaj dat ani godzin z przyszłości.
 - Zwróć meal_date jako ISO YYYY-MM-DD, meal_time jako HH:MM, a meal_kind jako
   sniadanie/drugie_sniadanie/obiad/podwieczorek/kolacja/przekaska.
-- Bez informacji o czasie użyj aktualnego czasu, bez dodatkowych założeń rodzaju
-  posiłku; rodzaj dobierz z godziny tylko wtedy, gdy nie wynika wprost z tekstu.
+- Zwróć meal_kind tylko wtedy, gdy rodzaj wynika wprost z tekstu; w przeciwnym
+  razie zwróć null, a aplikacja dobierze go z godziny.
 - Nie dopisuj składników, których nie da się uzasadnić opisem lub zdjęciami.
 - Przy kilku składnikach zwróć osobny element dla każdego.
 - Dla wartości szacowanych użyj nutrition_basis='per_100g'.

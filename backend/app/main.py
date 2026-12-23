@@ -50,8 +50,10 @@ if STATIC_DIR is not None:
         if full_path:
             target = (STATIC_DIR / full_path).resolve()
             if target.is_relative_to(STATIC_DIR) and target.is_file():
+                if target.name in {"index.html", "sw.js"}:
+                    return FileResponse(target, headers={"Cache-Control": "no-cache"})
                 return FileResponse(target)
 
         if INDEX_FILE.is_file():
-            return FileResponse(INDEX_FILE)
+            return FileResponse(INDEX_FILE, headers={"Cache-Control": "no-cache"})
         raise HTTPException(status_code=404, detail="Not Found")
