@@ -27,13 +27,424 @@
   }
 }
 
+* {
+  box-sizing: border-box;
+}
+
 html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+}
+
 body {
-  background-color: var(--color-bg);
+  background: var(--color-bg);
   color: var(--color-text);
   font-family: "Instrument Sans", system-ui, -apple-system, sans-serif;
 }
 
+button,
+input,
+select {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.app-shell {
+  width: min(100%, 760px);
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: 24px 20px 18px;
+  display: flex;
+  flex-direction: column;
+}
+
+.topbar {
+  min-height: 70px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--color-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.topbar h1 {
+  margin: 3px 0 0;
+  font-size: 25px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+
+.eyebrow,
+.meal-kind {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.page-content {
+  flex: 1;
+  padding: 22px 0 28px;
+}
+
+.app-footer {
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.muted {
+  color: var(--color-text-muted);
+}
+
+.button {
+  min-height: 48px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.button-primary {
+  background: var(--color-action-bg);
+  color: var(--color-action-text);
+}
+
+.button-secondary,
+.button-quiet {
+  background: transparent;
+  color: var(--color-text);
+}
+
+.button-secondary {
+  border-color: var(--color-border);
+}
+
+.button-quiet {
+  padding-right: 10px;
+  padding-left: 10px;
+}
+
+.topbar-logout {
+  flex: 0 0 auto;
+}
+
+.auth-form,
+.meal-form {
+  display: grid;
+  gap: 17px;
+}
+
+.field {
+  min-width: 0;
+  display: grid;
+  gap: 7px;
+}
+
+.field > span {
+  color: var(--color-text-muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.field input,
+.field select {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 16px;
+}
+
+.field input:focus,
+.field select:focus,
+.button:focus-visible,
+.meal-details summary:focus-visible {
+  outline: 2px solid var(--color-text-muted);
+  outline-offset: 2px;
+}
+
+.day-heading {
+  display: grid;
+  grid-template-columns: 48px 1fr 48px;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 21px;
+}
+
+.day-heading h2 {
+  margin: 4px 0 0;
+  font-size: 20px;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.date-nav {
+  width: 48px;
+  padding: 0;
+  font-size: 29px;
+  font-weight: 400;
+}
+
+.summary {
+  padding: 19px 0 17px;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.calories-total {
+  margin: 7px 0 15px;
+  font-size: clamp(34px, 9vw, 44px);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.045em;
+}
+
+.calories-total span,
+.meal-calories span {
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.macro-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.macro {
+  display: grid;
+  gap: 4px;
+}
+
+.macro span {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.macro strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.meal-list-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  margin: 23px 0 6px;
+}
+
+.meal-list-heading h2,
+.ingredients-heading h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.meal-list-heading span {
+  font-size: 13px;
+}
+
+.meal-entry {
+  padding: 17px 0 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.meal-entry-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.meal-entry h3 {
+  margin: 4px 0 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.meal-kind {
+  font-size: 11px;
+}
+
+.meal-calories {
+  padding-top: 2px;
+  flex: 0 0 auto;
+  font-size: 16px;
+}
+
+.meal-macros {
+  margin: 7px 0 0;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.meal-details {
+  margin-top: 8px;
+}
+
+.meal-details summary {
+  width: fit-content;
+  min-height: 48px;
+  padding: 14px 0;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.meal-details ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.meal-details li {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--color-border);
+  font-size: 13px;
+}
+
+.meal-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 3px;
+}
+
+.meal-actions .button {
+  min-width: 68px;
+}
+
+.empty-state {
+  margin: 0;
+  padding: 18px 0;
+  color: var(--color-text-muted);
+}
+
+.add-meal,
+.save-button,
+.auth-form > .button-primary {
+  width: 100%;
+  margin-top: 19px;
+}
+
+.add-meal {
+  position: sticky;
+  bottom: 12px;
+  z-index: 1;
+}
+
+.form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.back-button {
+  justify-self: start;
+  margin: -10px 0 0 -10px;
+}
+
+.ingredients-heading {
+  margin: 8px 0 -7px;
+}
+
+.ingredients-heading p {
+  margin: 5px 0 0;
+  font-size: 13px;
+}
+
+.ingredient-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 15px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  display: grid;
+  gap: 14px;
+}
+
+.ingredient-fields legend {
+  padding: 0 6px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.nutrition-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.nutrition-inputs .field > span {
+  font-size: 12px;
+}
+
+.remove-ingredient {
+  justify-self: start;
+  margin-left: -9px;
+  color: var(--color-low);
+}
+
+.add-ingredient {
+  justify-self: start;
+}
+
+.error-message {
+  margin: 0;
+  color: var(--color-low);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+@media (min-width: 600px) {
+  .app-shell {
+    padding: 32px 32px 20px;
+  }
+
+  .topbar h1 {
+    font-size: 29px;
+  }
+
+  .nutrition-inputs {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .summary {
+    padding-top: 23px;
+    padding-bottom: 21px;
+  }
+
+  .add-meal {
+    position: static;
+  }
 }

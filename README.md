@@ -65,6 +65,19 @@ npm run build
 - **Model `User`:** tabela `users` (`id`, `username` unikalny + indeks `ix_users_username`, `password_hash`, `display_name`, `has_health_flag`, `created_at`, `updated_at`, `is_active` + indeks `ix_users_is_active`, `is_admin`). Bez automatycznie wyliczanych celów zdrowotnych/kalorycznych.
 - **Migracje:** wersjonowane w `backend/alembic/versions/` (`render_as_batch=True` dla SQLite). Aplikacja **nie** używa `create_all()` jako zamiennika migracji produkcyjnych.
 
+### Dziennik posiłków
+
+Zalogowany użytkownik może dodawać, przeglądać, edytować i usuwać posiłki z wieloma składnikami oraz przeglądać dziennik według daty. Każdy posiłek jest przypisany do użytkownika, a odczyt, edycja i usuwanie są ograniczone do właściciela. Operacje zapisu wymagają istniejącego tokenu CSRF.
+
+Wartości odżywcze składnika są liczone po stronie backendu jako wartość na 100 g × masa / 100. Backend sumuje składniki, posiłki i dzień z użyciem arytmetyki dziesiętnej; obliczenia przesłane przez klienta są ignorowane. API:
+
+- `GET /api/meals` — dzisiejszy dziennik według strefy czasowej aplikacji;
+- `GET /api/meals?date=YYYY-MM-DD` — dziennik wybranego dnia;
+- `GET /api/meals/{id}` — szczegóły posiłku;
+- `POST /api/meals`, `PUT /api/meals/{id}`, `DELETE /api/meals/{id}` — operacje wymagające zalogowania i CSRF.
+
+Migracja `0003_create_meals` dodaje tabele posiłków i składników bez zmian ani usuwania istniejących kont.
+
 ### Kopia zapasowa przed migracją produkcyjną (Debian)
 
 ```bash

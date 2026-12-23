@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react'
+import { Dispatch, FormEvent, SetStateAction, useCallback, useEffect, useState } from 'react'
 
 interface UserInfo {
   id: number
@@ -14,16 +14,130 @@ type ViewState =
   | { kind: 'login' }
   | { kind: 'authenticated'; user: UserInfo }
 
+const MEAL_KINDS = [
+  ['sniadanie', 'Śniadanie'],
+  ['drugie_sniadanie', 'Drugie śniadanie'],
+  ['obiad', 'Obiad'],
+  ['podwieczorek', 'Podwieczorek'],
+  ['kolacja', 'Kolacja'],
+  ['przekaska', 'Przekąska'],
+] as const
+
+interface Ingredient {
+  id: number
+  name: string
+  grams: string
+  calories_per_100g: string
+  protein_per_100g: string
+  fat_per_100g: string
+  carbohydrates_per_100g: string
+  calories: string
+  protein: string
+  fat: string
+  carbohydrates: string
+}
+
+interface Meal {
+  id: number
+  name: string
+  kind: (typeof MEAL_KINDS)[number][0]
+  meal_date: string
+  ingredients: Ingredient[]
+  totals: Nutrition
+}
+
+interface Nutrition {
+  calories: string
+  protein: string
+  fat: string
+  carbohydrates: string
+}
+
+interface DayData {
+  date: string
+  meals: Meal[]
+  totals: Nutrition
+}
+
+interface IngredientDraft {
+  name: string
+  grams: string
+  calories_per_100g: string
+  protein_per_100g: string
+  fat_per_100g: string
+  carbohydrates_per_100g: string
+}
+
+interface MealDraft {
+  name: string
+  kind: Meal['kind']
+  meal_date: string
+  ingredients: IngredientDraft[]
+}
+
+const emptyIngredient = (): IngredientDraft => ({
+  name: '',
+  grams: '',
+  calories_per_100g: '',
+  protein_per_100g: '',
+  fat_per_100g: '',
+  carbohydrates_per_100g: '',
+})
+
 function getCookie(name: string): string | null {
   const prefix = `${name}=`
-  const parts = document.cookie.split(';')
-  for (const part of parts) {
+  for (const part of document.cookie.split(';')) {
     const trimmed = part.trim()
-    if (trimmed.startsWith(prefix)) {
-      return decodeURIComponent(trimmed.slice(prefix.length))
-    }
+    if (trimmed.startsWith(prefix)) return decodeURIComponent(trimmed.slice(prefix.length))
   }
   return null
+}
+
+function localDate(date = new Date()): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+function shiftDate(date: string, days: number): string {
+  const [year, month, day] = date.split('-').map(Number)
+  const shifted = new Date(Date.UTC(year, month - 1, day + days))
+  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`
+}
+
+function formatDate(date: string): string {
+  return new Intl.DateTimeFormat('pl-PL', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date(`${date}T12:00:00`))
+}
+
+function formatValue(value: string | number, maximumFractionDigits = 1): string {
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric)) return '0'
+  return new Intl.NumberFormat('pl-PL', { maximumFractionDigits }).format(numeric)
+}
+
+function mealKindLabel(kind: Meal['kind']): string {
+  return MEAL_KINDS.find(([value]) => value === kind)?.[1] ?? kind
+}
+
+async function readError(response: Response): Promise<string> {
+  const body = (await response.json().catch(() => null)) as { detail?: string } | null
+  return body?.detail ?? 'Wystąpił błąd. Spróbuj ponownie.'
+}
+
+function nutritionLine(values: Nutrition): string {
+  return `${formatValue(values.calories)} kcal · B ${formatValue(values.protein)} g · T ${formatValue(values.fat)} g · W ${formatValue(values.carbohydrates)} g`
+}
+
+function initialDraft(date: string): MealDraft {
+  return {
+    name: '',
+    kind: 'sniadanie',
+    meal_date: date,
+    ingredients: [emptyIngredient()],
+  }
 }
 
 export default function App() {
@@ -33,6 +147,10 @@ export default function App() {
   const [setupToken, setSetupToken] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [day, setDay] = useState<DayData | null>(null)
+  const [selectedDate, setSelectedDate] = useState(localDate())
+  const [form, setForm] = useState<MealDraft | null>(null)
+  const [editingId, setEditingId] = useState<number | null>(null)
 
   const loadSession = async () => {
     setView({ kind: 'loading' })
@@ -57,26 +175,48 @@ export default function App() {
     }
   }
 
+  const loadDay = useCallback(async (date?: string) => {
+    setError(null)
+    try {
+      const query = date ? `?date=${encodeURIComponent(date)}` : ''
+      const response = await fetch(`/api/meals${query}`, {
+        cache: 'no-store',
+      })
+      if (!response.ok) throw new Error(await readError(response))
+      const data = (await response.json()) as DayData
+      setDay(data)
+      setSelectedDate(data.date)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Nie udało się pobrać dziennika.')
+    }
+  }, [])
+
   useEffect(() => {
     void loadSession()
   }, [])
 
-  const handleLogin = async (e: FormEvent) => {
-    e.preventDefault()
+  useEffect(() => {
+    if (view.kind === 'authenticated') {
+      if (day === null) void loadDay()
+      else void loadDay(selectedDate)
+    }
+  }, [view.kind, selectedDate, day === null, loadDay])
+
+  const handleLogin = async (event: FormEvent) => {
+    event.preventDefault()
     setError(null)
     setSubmitting(true)
     try {
-      const res = await fetch('/api/auth/login', {
+      const response = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password }),
       })
-      if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { detail?: string } | null
-        setError(body?.detail ?? 'Nie udało się zalogować.')
+      if (!response.ok) {
+        setError(await readError(response))
         return
       }
-      const user = (await res.json()) as UserInfo
+      const user = (await response.json()) as UserInfo
       setPassword('')
       setView({ kind: 'authenticated', user })
     } catch {
@@ -86,19 +226,18 @@ export default function App() {
     }
   }
 
-  const handleSetup = async (e: FormEvent) => {
-    e.preventDefault()
+  const handleSetup = async (event: FormEvent) => {
+    event.preventDefault()
     setError(null)
     setSubmitting(true)
     try {
-      const res = await fetch('/api/auth/setup', {
+      const response = await fetch('/api/auth/setup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ setup_token: setupToken, password }),
       })
-      if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { detail?: string } | null
-        setError(body?.detail ?? 'Nie udało się skonfigurować konta.')
+      if (!response.ok) {
+        setError(await readError(response))
         return
       }
       setSetupToken('')
@@ -116,228 +255,397 @@ export default function App() {
     setError(null)
     setSubmitting(true)
     try {
-      const csrf = getCookie('bebus_csrf') ?? ''
-      await fetch('/api/auth/logout', {
+      const response = await fetch('/api/auth/logout', {
         method: 'POST',
-        headers: { 'X-CSRF-Token': csrf },
+        headers: { 'X-CSRF-Token': getCookie('bebus_csrf') ?? '' },
       })
+      if (!response.ok) throw new Error(await readError(response))
+      setDay(null)
+      setForm(null)
       setView({ kind: 'login' })
-    } catch {
-      setError('Błąd podczas wylogowywania.')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Błąd podczas wylogowywania.')
     } finally {
       setSubmitting(false)
     }
   }
 
+  const openNewMeal = () => {
+    setEditingId(null)
+    setForm(initialDraft(selectedDate))
+    setError(null)
+  }
+
+  const openEditMeal = (meal: Meal) => {
+    setEditingId(meal.id)
+    setForm({
+      name: meal.name,
+      kind: meal.kind,
+      meal_date: meal.meal_date,
+      ingredients: meal.ingredients.map((ingredient) => ({
+        name: ingredient.name,
+        grams: ingredient.grams,
+        calories_per_100g: ingredient.calories_per_100g,
+        protein_per_100g: ingredient.protein_per_100g,
+        fat_per_100g: ingredient.fat_per_100g,
+        carbohydrates_per_100g: ingredient.carbohydrates_per_100g,
+      })),
+    })
+    setError(null)
+  }
+
+  const saveMeal = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!form) return
+    setError(null)
+    setSubmitting(true)
+    try {
+      const response = await fetch(editingId === null ? '/api/meals' : `/api/meals/${editingId}`, {
+        method: editingId === null ? 'POST' : 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': getCookie('bebus_csrf') ?? '',
+        },
+        body: JSON.stringify(form),
+      })
+      if (!response.ok) throw new Error(await readError(response))
+      const savedMeal = (await response.json()) as Meal
+      setForm(null)
+      setEditingId(null)
+      await loadDay(savedMeal.meal_date)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Nie udało się zapisać posiłku.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const deleteMeal = async (meal: Meal) => {
+    if (!window.confirm(`Czy na pewno usunąć posiłek „${meal.name}”?`)) return
+    setError(null)
+    setSubmitting(true)
+    try {
+      const response = await fetch(`/api/meals/${meal.id}`, {
+        method: 'DELETE',
+        headers: { 'X-CSRF-Token': getCookie('bebus_csrf') ?? '' },
+      })
+      if (!response.ok) throw new Error(await readError(response))
+      await loadDay(selectedDate)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Nie udało się usunąć posiłku.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const heading =
+    view.kind === 'setup'
+      ? 'Konfiguracja administratora'
+      : view.kind === 'authenticated'
+        ? selectedDate === localDate() ? 'Dzisiaj' : 'Historia'
+        : 'Logowanie'
+
   return (
-    <main
-      className="min-h-dvh flex flex-col justify-between px-5 py-8 max-w-md mx-auto"
-      style={{ backgroundColor: 'var(--color-bg)', color: 'var(--color-text)' }}
-    >
-      <header className="pt-2 pb-6 border-b" style={{ borderColor: 'var(--color-border)' }}>
-        <p
-          className="text-xs font-medium uppercase tracking-[0.08em]"
-          style={{ color: 'var(--color-text-muted)' }}
-        >
-          Dzienniczek Bebuś
-        </p>
-        <h1 className="mt-2 text-[28px] leading-tight font-semibold tracking-tight">
-          {view.kind === 'setup'
-            ? 'Konfiguracja administratora'
-            : view.kind === 'authenticated'
-              ? 'Sesja aktywna'
-              : 'Logowanie'}
-        </h1>
+    <main className="app-shell">
+      <header className="topbar">
+        <div>
+          <p className="eyebrow">Dzienniczek Bebuś</p>
+          <h1>{form ? (editingId === null ? 'Nowy posiłek' : 'Edytuj posiłek') : heading}</h1>
+        </div>
+        {view.kind === 'authenticated' && !form && (
+          <button className="button button-quiet topbar-logout" onClick={() => void handleLogout()} disabled={submitting}>
+            Wyloguj
+          </button>
+        )}
       </header>
 
-      <section className="my-8 flex-1 flex flex-col justify-center">
-        {view.kind === 'loading' && (
-          <p className="text-base" style={{ color: 'var(--color-text-muted)' }}>
-            Sprawdzanie sesji…
-          </p>
-        )}
+      <section className="page-content">
+        {view.kind === 'loading' && <p className="muted">Sprawdzanie sesji…</p>}
 
-        {view.kind === 'authenticated' && (
-          <div
-            className="py-5 px-4 border-y"
-            style={{
-              backgroundColor: 'var(--color-surface)',
-              borderColor: 'var(--color-border)',
-            }}
-          >
-            <p className="text-xs uppercase tracking-[0.06em]" style={{ color: 'var(--color-text-muted)' }}>
-              Zalogowano jako
-            </p>
-            <p className="mt-2 text-xl font-semibold">
-              {view.user.display_name ?? view.user.username}
-            </p>
-            <p className="mt-1 text-sm" style={{ color: 'var(--color-text-muted)' }}>
-              {view.user.is_admin ? 'Administrator' : 'Użytkownik'}
-            </p>
+        {view.kind === 'authenticated' && form && (
+          <form className="meal-form" onSubmit={(event) => void saveMeal(event)}>
+            <button className="button button-quiet back-button" type="button" onClick={() => setForm(null)}>
+              ← Wróć do dnia
+            </button>
+            <label className="field">
+              <span>Nazwa posiłku</span>
+              <input
+                required
+                maxLength={120}
+                value={form.name}
+                onChange={(event) => setForm({ ...form, name: event.target.value })}
+                placeholder="np. Owsianka z owocami"
+              />
+            </label>
+            <div className="form-row">
+              <label className="field">
+                <span>Rodzaj</span>
+                <select
+                  value={form.kind}
+                  onChange={(event) => setForm({ ...form, kind: event.target.value as Meal['kind'] })}
+                >
+                  {MEAL_KINDS.map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>Data</span>
+                <input
+                  type="date"
+                  required
+                  value={form.meal_date}
+                  onChange={(event) => setForm({ ...form, meal_date: event.target.value })}
+                />
+              </label>
+            </div>
+
+            <div className="ingredients-heading">
+              <h2>Składniki</h2>
+              <p className="muted">Wartości odżywcze podaj na 100 g produktu.</p>
+            </div>
+            {form.ingredients.map((ingredient, index) => (
+              <fieldset className="ingredient-fields" key={index}>
+                <legend>Składnik {index + 1}</legend>
+                <label className="field">
+                  <span>Produkt lub składnik</span>
+                  <input
+                    required
+                    maxLength={120}
+                    value={ingredient.name}
+                    onChange={(event) => updateIngredient(setForm, form, index, 'name', event.target.value)}
+                    placeholder="np. Płatki owsiane"
+                  />
+                </label>
+                <label className="field">
+                  <span>Masa (g)</span>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0.00000001"
+                    step="any"
+                    required
+                    value={ingredient.grams}
+                    onChange={(event) => updateIngredient(setForm, form, index, 'grams', event.target.value)}
+                  />
+                </label>
+                <div className="nutrition-inputs">
+                  {([
+                    ['calories_per_100g', 'Kalorie (kcal)'],
+                    ['protein_per_100g', 'Białko (g)'],
+                    ['fat_per_100g', 'Tłuszcze (g)'],
+                    ['carbohydrates_per_100g', 'Węglowodany (g)'],
+                  ] as const).map(([key, label]) => (
+                    <label className="field" key={key}>
+                      <span>{label} / 100 g</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="any"
+                        required
+                        value={ingredient[key]}
+                        onChange={(event) => updateIngredient(setForm, form, index, key, event.target.value)}
+                      />
+                    </label>
+                  ))}
+                </div>
+                {form.ingredients.length > 1 && (
+                  <button
+                    className="button button-quiet remove-ingredient"
+                    type="button"
+                    onClick={() => setForm({
+                      ...form,
+                      ingredients: form.ingredients.filter((_, ingredientIndex) => ingredientIndex !== index),
+                    })}
+                  >
+                    Usuń składnik
+                  </button>
+                )}
+              </fieldset>
+            ))}
 
             <button
+              className="button button-secondary add-ingredient"
               type="button"
-              onClick={() => void handleLogout()}
-              disabled={submitting}
-              className="mt-6 w-full min-h-12 px-5 rounded-lg text-[15px] font-medium disabled:opacity-50"
-              style={{
-                backgroundColor: 'var(--color-action-bg)',
-                color: 'var(--color-action-text)',
-              }}
+              onClick={() => setForm({ ...form, ingredients: [...form.ingredients, emptyIngredient()] })}
+              disabled={form.ingredients.length >= 100}
             >
-              Wyloguj
+              + Dodaj składnik
             </button>
-          </div>
+            {error && <p role="alert" className="error-message">{error}</p>}
+            <button className="button button-primary save-button" type="submit" disabled={submitting}>
+              {submitting ? 'Zapisywanie…' : 'Zapisz posiłek'}
+            </button>
+          </form>
+        )}
+
+        {view.kind === 'authenticated' && !form && (
+          <>
+            <section className="day-heading">
+              <button
+                className="button button-quiet date-nav"
+                aria-label="Poprzedni dzień"
+                onClick={() => setSelectedDate(shiftDate(selectedDate, -1))}
+              >
+                ‹
+              </button>
+              <div>
+                <p className="eyebrow">{selectedDate === localDate() ? 'Dzisiaj' : 'Historia'}</p>
+                <h2>{formatDate(selectedDate)}</h2>
+              </div>
+              <button
+                className="button button-quiet date-nav"
+                aria-label="Następny dzień"
+                onClick={() => setSelectedDate(shiftDate(selectedDate, 1))}
+                disabled={selectedDate >= localDate()}
+              >
+                ›
+              </button>
+            </section>
+
+            <section className="summary" aria-label="Podsumowanie dnia">
+              <p className="eyebrow">Podsumowanie dnia</p>
+              <p className="calories-total tabular-nums">{formatValue(day?.totals.calories ?? '0')} <span>kcal</span></p>
+              <div className="macro-list">
+                <Macro label="Białko" value={day?.totals.protein ?? '0'} />
+                <Macro label="Tłuszcze" value={day?.totals.fat ?? '0'} />
+                <Macro label="Węglowodany" value={day?.totals.carbohydrates ?? '0'} />
+              </div>
+            </section>
+
+            <div className="meal-list-heading">
+              <h2>Posiłki</h2>
+              <span className="muted">{day?.meals.length ?? 0}</span>
+            </div>
+
+            {error && <p role="alert" className="error-message">{error}</p>}
+            {day && day.meals.length === 0 ? (
+              <p className="empty-state">Nie ma jeszcze posiłków w tym dniu.</p>
+            ) : (
+              <div className="meal-list">
+                {day?.meals.map((meal) => (
+                  <article className="meal-entry" key={meal.id}>
+                    <div className="meal-entry-main">
+                      <div>
+                        <p className="meal-kind">{mealKindLabel(meal.kind)}</p>
+                        <h3>{meal.name}</h3>
+                      </div>
+                      <strong className="meal-calories tabular-nums">
+                        {formatValue(meal.totals.calories)} <span>kcal</span>
+                      </strong>
+                    </div>
+                    <p className="meal-macros">{nutritionLine(meal.totals)}</p>
+                    <details className="meal-details">
+                      <summary>Szczegóły · {meal.ingredients.length} składniki</summary>
+                      <ul>
+                        {meal.ingredients.map((ingredient) => (
+                          <li key={ingredient.id}>
+                            <span>{ingredient.name} · {formatValue(ingredient.grams, 3)} g</span>
+                            <span>{formatValue(ingredient.calories)} kcal</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                    <div className="meal-actions">
+                      <button className="button button-quiet" onClick={() => openEditMeal(meal)}>Edytuj</button>
+                      <button className="button button-quiet" onClick={() => void deleteMeal(meal)} disabled={submitting}>Usuń</button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+
+            <button className="button button-primary add-meal" onClick={openNewMeal}>
+              + Dodaj posiłek
+            </button>
+          </>
         )}
 
         {view.kind === 'login' && (
-          <form onSubmit={(e) => void handleLogin(e)} className="space-y-4">
-            <div>
-              <label
-                htmlFor="login-username"
-                className="block text-sm font-medium mb-1.5"
-                style={{ color: 'var(--color-text-muted)' }}
-              >
-                Login
-              </label>
+          <form className="auth-form" onSubmit={(event) => void handleLogin(event)}>
+            <label className="field">
+              <span>Login</span>
               <input
-                id="login-username"
                 type="text"
                 autoComplete="username"
                 required
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                className="w-full min-h-12 px-3.5 rounded-lg border text-base"
-                style={{
-                  backgroundColor: 'var(--color-surface)',
-                  borderColor: 'var(--color-border)',
-                  color: 'var(--color-text)',
-                }}
+                onChange={(event) => setUsername(event.target.value)}
               />
-            </div>
-
-            <div>
-              <label
-                htmlFor="login-password"
-                className="block text-sm font-medium mb-1.5"
-                style={{ color: 'var(--color-text-muted)' }}
-              >
-                Hasło
-              </label>
+            </label>
+            <label className="field">
+              <span>Hasło</span>
               <input
-                id="login-password"
                 type="password"
                 autoComplete="current-password"
                 required
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full min-h-12 px-3.5 rounded-lg border text-base"
-                style={{
-                  backgroundColor: 'var(--color-surface)',
-                  borderColor: 'var(--color-border)',
-                  color: 'var(--color-text)',
-                }}
+                onChange={(event) => setPassword(event.target.value)}
               />
-            </div>
-
-            {error && (
-              <p role="alert" className="text-sm font-medium" style={{ color: 'var(--color-low)' }}>
-                {error}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full min-h-12 px-5 rounded-lg text-[15px] font-medium disabled:opacity-50"
-              style={{
-                backgroundColor: 'var(--color-action-bg)',
-                color: 'var(--color-action-text)',
-              }}
-            >
+            </label>
+            {error && <p role="alert" className="error-message">{error}</p>}
+            <button className="button button-primary" type="submit" disabled={submitting}>
               {submitting ? 'Logowanie…' : 'Zaloguj'}
             </button>
           </form>
         )}
 
         {view.kind === 'setup' && (
-          <form onSubmit={(e) => void handleSetup(e)} className="space-y-4">
-            <p className="text-sm leading-relaxed" style={{ color: 'var(--color-text-muted)' }}>
-              Jednorazowa konfiguracja pierwszego konta administratora (Bebus).
-            </p>
-
-            <div>
-              <label
-                htmlFor="setup-token"
-                className="block text-sm font-medium mb-1.5"
-                style={{ color: 'var(--color-text-muted)' }}
-              >
-                Token konfiguracji (SETUP_TOKEN)
-              </label>
+          <form className="auth-form" onSubmit={(event) => void handleSetup(event)}>
+            <p className="muted">Jednorazowa konfiguracja pierwszego konta administratora (Bebus).</p>
+            <label className="field">
+              <span>Token konfiguracji</span>
               <input
-                id="setup-token"
                 type="password"
                 required
                 value={setupToken}
-                onChange={(e) => setSetupToken(e.target.value)}
-                className="w-full min-h-12 px-3.5 rounded-lg border text-base"
-                style={{
-                  backgroundColor: 'var(--color-surface)',
-                  borderColor: 'var(--color-border)',
-                  color: 'var(--color-text)',
-                }}
+                onChange={(event) => setSetupToken(event.target.value)}
               />
-            </div>
-
-            <div>
-              <label
-                htmlFor="setup-password"
-                className="block text-sm font-medium mb-1.5"
-                style={{ color: 'var(--color-text-muted)' }}
-              >
-                Hasło administratora (min. 10 znaków)
-              </label>
+            </label>
+            <label className="field">
+              <span>Hasło administratora (min. 10 znaków)</span>
               <input
-                id="setup-password"
                 type="password"
                 autoComplete="new-password"
                 minLength={10}
                 required
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full min-h-12 px-3.5 rounded-lg border text-base"
-                style={{
-                  backgroundColor: 'var(--color-surface)',
-                  borderColor: 'var(--color-border)',
-                  color: 'var(--color-text)',
-                }}
+                onChange={(event) => setPassword(event.target.value)}
               />
-            </div>
-
-            {error && (
-              <p role="alert" className="text-sm font-medium" style={{ color: 'var(--color-low)' }}>
-                {error}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full min-h-12 px-5 rounded-lg text-[15px] font-medium disabled:opacity-50"
-              style={{
-                backgroundColor: 'var(--color-action-bg)',
-                color: 'var(--color-action-text)',
-              }}
-            >
+            </label>
+            {error && <p role="alert" className="error-message">{error}</p>}
+            <button className="button button-primary" type="submit" disabled={submitting}>
               {submitting ? 'Zapisywanie…' : 'Utwórz konto Bebus'}
             </button>
           </form>
         )}
       </section>
-
-      <footer className="pt-4 border-t text-xs" style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-muted)' }}>
-        Sesja zabezpieczona ciasteczkiem HttpOnly
-      </footer>
+      <footer className="app-footer">Dane dziennika są widoczne tylko na Twoim koncie.</footer>
     </main>
+  )
+}
+
+function updateIngredient<K extends keyof IngredientDraft>(
+  setForm: Dispatch<SetStateAction<MealDraft | null>>,
+  form: MealDraft,
+  index: number,
+  key: K,
+  value: IngredientDraft[K],
+) {
+  setForm({
+    ...form,
+    ingredients: form.ingredients.map((ingredient, ingredientIndex) =>
+      ingredientIndex === index ? { ...ingredient, [key]: value } : ingredient,
+    ),
+  })
+}
+
+function Macro({ label, value }: { label: string; value: string | number }) {
+  return (
+    <div className="macro">
+      <span>{label}</span>
+      <strong className="tabular-nums">{formatValue(value)} g</strong>
+    </div>
   )
 }
